@@ -1,0 +1,41 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Generate SVG from DSL",
+			"type": "shell",
+			"command": ".venv/bin/python src/main.py examples/sample.dsl",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Generate SVG from DSL (module mode)",
+			"type": "shell",
+			"command": ".venv/bin/python -m src.main examples/sample.dsl",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run tests with pytest",
+			"type": "shell",
+			"command": ".venv/bin/python -m pytest",
+			"isBackground": false,
+			"problemMatcher": [
+				"$pytest"
+			],
+			"group": "test"
+		},
+		{
+			"label": "Run tests with pytest",
+			"type": "shell",
+			"command": ".venv/bin/python -m pytest",
+			"isBackground": false,
+			"problemMatcher": [
+				"$pytest"
+			],
+			"group": "test"
+		}
+	]
+}

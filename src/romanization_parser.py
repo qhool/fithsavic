@@ -1,0 +1,217 @@
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+
+WIDTH_NAME_BY_LEVEL = {
+    0: "narrow",
+    1: "small",
+    2: "medium",
+    3: "wide",
+    4: "very_wide",
+}
+
+UNICODE_WIDTH_MAP = {
+    "′": 1,
+    "″": 2,
+    "‴": 3,
+    "⁗": 4,
+}
+
+ACT_SYMBOLS = {".", "?", "!", "‼", "!!"}
+BIAS_SYMBOLS = {"+", "-", "0"}
+FORCE_SYMBOLS = {"~", "^"}
+KNOWLEDGE_SYMBOLS = {">", '"', "="}
+DISCOURSE_SYMBOLS = {":", ";", "*"}
+SPEAKER_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+
+
+def _normalize_input(text: str) -> str:
+    # Accept curly apostrophe variant in ASCII mode.
+    return text.replace("’", "'")
+
+
+def _parse_width(word: str, index: int) -> Tuple[Optional[int], int]:
+    if index >= len(word):
+        return None, 0
+
+    symbol = word[index]
+    if symbol in UNICODE_WIDTH_MAP:
+        return UNICODE_WIDTH_MAP[symbol], 1
+
+    if symbol == "'":
+        count = 0
+        while index + count < len(word) and word[index + count] == "'" and count < 4:
+            count += 1
+        if count > 0:
+            return count, count
+
+    if symbol.isdigit() and symbol in {"0", "1", "2", "3", "4"}:
+        return int(symbol), 1
+
+    return None, 0
+
+
+def parse_romanized_word(word: str) -> Dict[str, Any]:
+    normalized = _normalize_input(word.strip())
+    if not normalized:
+        raise ValueError("Cannot parse empty word")
+
+    syllables: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(normalized):
+        symbol = normalized[i]
+
+        if symbol == "=":
+            syllables.append(
+                {
+                    "type": "syllable",
+                    "raw": "=",
+                    "onset": "none",
+                    "contour": "parallel",
+                    "widthLevel": 0,
+                    "width": WIDTH_NAME_BY_LEVEL[0],
+                    "explicitParallel": True,
+                }
+            )
+            i += 1
+            continue
+
+        start = i
+        onset = "none"
+        if normalized[i] == "k":
+            onset = "hard"
+            i += 1
+        elif normalized[i] == "q":
+            onset = "soft"
+            i += 1
+
+        contour = "parallel"
+        if i < len(normalized) and normalized[i] in {"<", ">"}:
+            contour = "converging" if normalized[i] == "<" else "diverging"
+            i += 1
+
+        width_level = 0
+        width_value, consumed = _parse_width(normalized, i)
+        if width_value is not None:
+            width_level = width_value
+            i += consumed
+
+        if i == start:
+            raise ValueError(f"Unrecognized symbol in word '{word}' at index {i}: '{normalized[i]}'")
+
+        syllables.append(
+            {
+                "type": "syllable",
+                "raw": normalized[start:i],
+                "onset": onset,
+                "contour": contour,
+                "widthLevel": width_level,
+                "width": WIDTH_NAME_BY_LEVEL[width_level],
+                "explicitParallel": False,
+            }
+        )
+
+    return {"type": "word", "raw": normalized, "syllables": syllables}
+
+
+def _extract_mood_token(tokens: List[str]) -> Tuple[List[str], Optional[str], Optional[str]]:
+    if not tokens:
+        return [], None, None
+
+    last = tokens[-1]
+    if last.startswith("⟦") and last.endswith("⟧"):
+        return tokens[:-1], "unicode", last[1:-1]
+    if last.startswith("[[") and last.endswith("]]"):
+        return tokens[:-1], "ascii", last[2:-2]
+    return tokens, None, None
+
+
+def parse_mood_cluster(inner: str, bracket_style: str = "unicode") -> Dict[str, Any]:
+    i = 0
+    act = None
+    bias = None
+    force = None
+    knowledge = None
+    discourse = None
+
+    while i < len(inner):
+        remaining = inner[i:]
+        if remaining.startswith("!!"):
+            symbol = "!!"
+            i += 2
+        else:
+            symbol = inner[i]
+            i += 1
+
+        if symbol in ACT_SYMBOLS and act is None:
+            act = "evaluative" if symbol in {"‼", "!!"} else symbol
+            continue
+        if symbol in BIAS_SYMBOLS and bias is None:
+            bias = symbol
+            continue
+        if symbol in FORCE_SYMBOLS and force is None:
+            force = symbol
+            continue
+        if symbol in KNOWLEDGE_SYMBOLS and knowledge is None:
+            knowledge = symbol
+            continue
+        if symbol in DISCOURSE_SYMBOLS and discourse is None:
+            discourse = symbol
+            continue
+        raise ValueError(f"Invalid or duplicate mood symbol: '{symbol}' in cluster '{inner}'")
+
+    return {
+        "type": "moodCluster",
+        "raw": inner,
+        "bracketStyle": bracket_style,
+        "act": act,
+        "bias": bias,
+        "force": force,
+        "knowledge": knowledge,
+        "discourse": discourse,
+    }
+
+
+def parse_romanization(text: str) -> Dict[str, Any]:
+    normalized = _normalize_input(text.strip())
+    if not normalized:
+        return {"type": "romanizedText", "words": [], "mood": None}
+
+    tokens = [token for token in normalized.split() if token]
+    word_tokens, bracket_style, mood_inner = _extract_mood_token(tokens)
+    words = [parse_romanized_word(token) for token in word_tokens]
+    mood = parse_mood_cluster(mood_inner, bracket_style) if mood_inner is not None else None
+
+    return {"type": "romanizedText", "words": words, "mood": mood}
+
+
+def parse_dialogue_line(line: str) -> Dict[str, Any]:
+    normalized = _normalize_input(line.strip())
+    if not normalized:
+        raise ValueError("Cannot parse empty dialogue line")
+    if ":" not in normalized:
+        raise ValueError("Dialogue line must contain ':' separator")
+
+    speaker, utterance = normalized.split(":", 1)
+    speaker = speaker.strip()
+    utterance = utterance.strip()
+
+    if not speaker:
+        raise ValueError("Dialogue line speaker ID is empty")
+    if not SPEAKER_ID_RE.match(speaker):
+        raise ValueError(f"Invalid speaker ID: '{speaker}'")
+    if not utterance:
+        raise ValueError("Dialogue line utterance is empty")
+
+    return {
+        "type": "dialogueLine",
+        "raw": normalized,
+        "speaker": speaker,
+        "utterance": parse_romanization(utterance),
+    }
+
+
+def parse_dialogue(text: str) -> Dict[str, Any]:
+    lines = [line for line in _normalize_input(text).splitlines() if line.strip()]
+    parsed = [parse_dialogue_line(line) for line in lines]
+    return {"type": "dialogue", "lines": parsed}

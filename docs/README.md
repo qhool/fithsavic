@@ -1,0 +1,33 @@
+# Docs Overview
+
+This directory is organized into a small set of topical groups so the language, script, lexicon, and species-design material are easier to navigate.
+
+## Start here
+
+### [`Introduction.md`](./Introduction.md)
+
+Broad overview of the Fithers, their body plan, spoken language, writing system, and representation pipeline.
+
+## Structure
+
+### [`biology/`](./biology/README.md)
+
+Species design, morphology, locomotion, and manipulation mechanics.
+
+### [`language/`](./language/README.md)
+
+Spoken-language structure, prosody, romanization, interval classes, and score-format specifications.
+
+### [`writing/`](./writing/README.md)
+
+Writing-system documentation and numeral-system design.
+
+### [`lexicon/`](./lexicon/README.md)
+
+Primitive semantics, root inventories, and dictionary-style lexical references.
+
+## Top-level working notes
+
+### [`changes.md`](./changes.md)
+
+Patch notes and pending documentation changes to be applied across the structured docs.
