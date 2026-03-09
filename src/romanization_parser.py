@@ -30,6 +30,22 @@ def _normalize_input(text: str) -> str:
     return text.replace("’", "'")
 
 
+def _strip_comment(line: str) -> str:
+    """
+    Removes trailing comments from dialogue lines.
+    Supported comment prefixes:
+    - '#'
+    - '//'
+    """
+    hash_index = line.find("#")
+    slash_index = line.find("//")
+
+    cut_indices = [idx for idx in (hash_index, slash_index) if idx >= 0]
+    if not cut_indices:
+        return line
+    return line[: min(cut_indices)].rstrip()
+
+
 def _parse_width(word: str, index: int) -> Tuple[Optional[int], int]:
     if index >= len(word):
         return None, 0
@@ -131,7 +147,7 @@ def parse_mood_cluster(inner: str, bracket_style: str = "unicode") -> Dict[str, 
     act = None
     bias = None
     force = None
-    knowledge = None
+    knowledge_parts: List[str] = []
     discourse = None
 
     while i < len(inner):
@@ -152,8 +168,10 @@ def parse_mood_cluster(inner: str, bracket_style: str = "unicode") -> Dict[str, 
         if symbol in FORCE_SYMBOLS and force is None:
             force = symbol
             continue
-        if symbol in KNOWLEDGE_SYMBOLS and knowledge is None:
-            knowledge = symbol
+        if symbol in KNOWLEDGE_SYMBOLS:
+            if symbol in knowledge_parts:
+                raise ValueError(f"Invalid or duplicate mood symbol: '{symbol}' in cluster '{inner}'")
+            knowledge_parts.append(symbol)
             continue
         if symbol in DISCOURSE_SYMBOLS and discourse is None:
             discourse = symbol
@@ -167,7 +185,7 @@ def parse_mood_cluster(inner: str, bracket_style: str = "unicode") -> Dict[str, 
         "act": act,
         "bias": bias,
         "force": force,
-        "knowledge": knowledge,
+        "knowledge": "".join(knowledge_parts) if knowledge_parts else None,
         "discourse": discourse,
     }
 
@@ -186,7 +204,7 @@ def parse_romanization(text: str) -> Dict[str, Any]:
 
 
 def parse_dialogue_line(line: str) -> Dict[str, Any]:
-    normalized = _normalize_input(line.strip())
+    normalized = _strip_comment(_normalize_input(line)).strip()
     if not normalized:
         raise ValueError("Cannot parse empty dialogue line")
     if ":" not in normalized:
@@ -212,6 +230,10 @@ def parse_dialogue_line(line: str) -> Dict[str, Any]:
 
 
 def parse_dialogue(text: str) -> Dict[str, Any]:
-    lines = [line for line in _normalize_input(text).splitlines() if line.strip()]
+    lines = []
+    for raw_line in _normalize_input(text).splitlines():
+        cleaned = _strip_comment(raw_line).strip()
+        if cleaned:
+            lines.append(cleaned)
     parsed = [parse_dialogue_line(line) for line in lines]
     return {"type": "dialogue", "lines": parsed}

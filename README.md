@@ -23,6 +23,8 @@ This project transforms a custom DSL for the fithsavic writing system into SVG i
    ```bash
    python src/main.py examples/sample.dsl
    ```
+- Sample dialogue input for score generation is available at `examples/sample_dialogue.txt`.
+- A two-speaker score template is available at `examples/sample_score_template.json`.
 
 Generate predefined single-cluster examples:
 ```bash

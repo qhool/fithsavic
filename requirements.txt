@@ -1,3 +1,4 @@
 # requirements for fithsavic layout system
 lxml
 svgwrite
+mido

@@ -76,6 +76,12 @@ def test_parse_mood_cluster_evaluative_ascii():
     assert mood["discourse"] == "*"
 
 
+def test_parse_mood_cluster_allows_multiple_knowledge_markers():
+    mood = parse_mood_cluster('.">', bracket_style="ascii")
+    assert mood["act"] == "."
+    assert mood["knowledge"] == '">'
+
+
 def test_reject_bad_symbol():
     with pytest.raises(ValueError):
         parse_romanized_word("x")
@@ -107,3 +113,21 @@ def test_parse_dialogue_line_rejects_invalid_speaker_id():
 def test_parse_dialogue_line_rejects_missing_colon():
     with pytest.raises(ValueError):
         parse_dialogue_line("S1 k")
+
+
+def test_parse_dialogue_ignores_full_line_comments():
+    text = "# heading\n// note\nS1: k\nS2: q<′"
+    parsed = parse_dialogue(text)
+    assert len(parsed["lines"]) == 2
+    assert parsed["lines"][0]["speaker"] == "S1"
+    assert parsed["lines"][1]["speaker"] == "S2"
+
+
+def test_parse_dialogue_strips_trailing_comments():
+    line = parse_dialogue_line("S1: q<′ k″ = ⟦.>⟧ # trailing")
+    assert line["speaker"] == "S1"
+    assert line["utterance"]["mood"]["raw"] == ".>"
+
+    line2 = parse_dialogue_line("S2: < k<′ ⟦?0⟧ // trailing")
+    assert line2["speaker"] == "S2"
+    assert line2["utterance"]["mood"]["raw"] == "?0"

@@ -1,0 +1,1658 @@
+{
+  "format": "fither-score-v1",
+  "global": {
+    "tempo_bpm": 132.0,
+    "ticks_per_beat": 480,
+    "concert_a_hz": 440.0
+  },
+  "speakers": {
+    "S1": {
+      "id": "S1",
+      "channel": 1,
+      "instrument": "oboe",
+      "base_register_midi": 60,
+      "whistle_timbre": {},
+      "clack_timbre": {}
+    },
+    "S2": {
+      "id": "S2",
+      "channel": 2,
+      "instrument": "flute",
+      "base_register_midi": 76,
+      "whistle_timbre": {},
+      "clack_timbre": {}
+    }
+  },
+  "utterances": [
+    {
+      "id": "u1",
+      "speaker": "S1",
+      "start_tick": 0,
+      "text": "k'''' = q'' k'' = < [[.\">]]",
+      "mood": "mood_.\">",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.\">]]"
+      },
+      "words": [
+        {
+          "romanized": "k''''",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "parallel",
+              "width": 4,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "k''",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 960
+    },
+    {
+      "id": "u2",
+      "speaker": "S2",
+      "start_tick": 1220,
+      "text": "< k<' [[?0]]",
+      "mood": "question",
+      "tune": {
+        "class": "T5",
+        "contour": "rise",
+        "terminal": "high",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 80
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 88
+          }
+        ],
+        "mood_cluster": "[[?0]]"
+      },
+      "words": [
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "k<'",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "converging",
+              "width": 1,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 312
+    },
+    {
+      "id": "u3",
+      "speaker": "S1",
+      "start_tick": 1792,
+      "text": "= q'' k'' = [[.\"]]",
+      "mood": "mood_.\"",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.\"]]"
+      },
+      "words": [
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "k''",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u4",
+      "speaker": "S1",
+      "start_tick": 2508,
+      "text": "<'' q'' = < [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u5",
+      "speaker": "S1",
+      "start_tick": 3224,
+      "text": ">' q'' = [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": ">'",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 1,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 474
+    },
+    {
+      "id": "u6",
+      "speaker": "S1",
+      "start_tick": 3778,
+      "text": "< q>'' [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q>''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "diverging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 312
+    },
+    {
+      "id": "u7",
+      "speaker": "S1",
+      "start_tick": 4170,
+      "text": "<'' q'' = < [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u8",
+      "speaker": "S2",
+      "start_tick": 5066,
+      "text": "q'' <'' q'' = > [[?0]]",
+      "mood": "question",
+      "tune": {
+        "class": "T5",
+        "contour": "rise",
+        "terminal": "high",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 80
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 88
+          }
+        ],
+        "mood_cluster": "[[?0]]"
+      },
+      "words": [
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": ">",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 798
+    },
+    {
+      "id": "u9",
+      "speaker": "S1",
+      "start_tick": 6124,
+      "text": ">'' q'' = > [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": ">''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": ">",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u10",
+      "speaker": "S1",
+      "start_tick": 6840,
+      "text": "= q'' k'' [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "k''",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 474
+    },
+    {
+      "id": "u11",
+      "speaker": "S1",
+      "start_tick": 7394,
+      "text": "<'' q'' = < [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u12",
+      "speaker": "S1",
+      "start_tick": 8110,
+      "text": "< q>'' [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q>''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "diverging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 312
+    },
+    {
+      "id": "u13",
+      "speaker": "S2",
+      "start_tick": 8682,
+      "text": "< k<' [[?+]]",
+      "mood": "mood_?+",
+      "tune": {
+        "class": "T5",
+        "contour": "rise",
+        "terminal": "high",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 80
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 88
+          }
+        ],
+        "mood_cluster": "[[?+]]"
+      },
+      "words": [
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "k<'",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "converging",
+              "width": 1,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 312
+    },
+    {
+      "id": "u14",
+      "speaker": "S1",
+      "start_tick": 9254,
+      "text": ">'' q'' = > [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": ">''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": ">",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u15",
+      "speaker": "S1",
+      "start_tick": 9970,
+      "text": "= q'' k'' [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "k''",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 474
+    },
+    {
+      "id": "u16",
+      "speaker": "S1",
+      "start_tick": 10524,
+      "text": "<'' q'' = < [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u17",
+      "speaker": "S1",
+      "start_tick": 11240,
+      "text": "< q>'' [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q>''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "diverging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 312
+    },
+    {
+      "id": "u18",
+      "speaker": "S2",
+      "start_tick": 11812,
+      "text": "q'' <'' q'' = < [[?0]]",
+      "mood": "question",
+      "tune": {
+        "class": "T5",
+        "contour": "rise",
+        "terminal": "high",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 80
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 88
+          }
+        ],
+        "mood_cluster": "[[?0]]"
+      },
+      "words": [
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 798
+    },
+    {
+      "id": "u19",
+      "speaker": "S1",
+      "start_tick": 12870,
+      "text": "<'' q'' = < [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u20",
+      "speaker": "S1",
+      "start_tick": 13586,
+      "text": "= q'' k'' [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "k''",
+          "syllables": [
+            {
+              "onset": "hard",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 474
+    },
+    {
+      "id": "u21",
+      "speaker": "S1",
+      "start_tick": 14140,
+      "text": ">'' q'' = > [[.]]",
+      "mood": "statement",
+      "tune": {
+        "class": "T1",
+        "contour": "level",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 84
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "[[.]]"
+      },
+      "words": [
+        {
+          "romanized": ">''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": ">",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "diverging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    },
+    {
+      "id": "u22",
+      "speaker": "S1",
+      "start_tick": 14856,
+      "text": "<'' q'' = < [[.^]]",
+      "mood": "assertion_emphatic",
+      "tune": {
+        "class": "T3",
+        "contour": "fall",
+        "terminal": "low",
+        "range": "wide",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 88
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 82
+          }
+        ],
+        "mood_cluster": "[[.^]]"
+      },
+      "words": [
+        {
+          "romanized": "<''",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "q''",
+          "syllables": [
+            {
+              "onset": "soft",
+              "contour": "parallel",
+              "width": 2,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 8
+            }
+          ]
+        },
+        {
+          "romanized": "=",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "parallel",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        },
+        {
+          "romanized": "<",
+          "syllables": [
+            {
+              "onset": "none",
+              "contour": "converging",
+              "width": 0,
+              "duration_ticks": 150,
+              "clack_offset_ticks": 0,
+              "whistle_offset_ticks": 0
+            }
+          ]
+        }
+      ],
+      "duration_ticks": 636
+    }
+  ]
+}

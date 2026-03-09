@@ -1,0 +1,49 @@
+{
+  "format": "fither-score-v1",
+  "global": {
+    "tempo_bpm": 72,
+    "ticks_per_beat": 480,
+    "concert_a_hz": 440
+  },
+  "speakers": {
+    "S1": {
+      "id": "S1",
+      "name": "Adult",
+      "channel": 1,
+      "instrument": "flute",
+      "base_register_midi": 79,
+      "whistle_timbre": {
+        "attack_ms": 40,
+        "release_ms": 80,
+        "vibrato_cents": 8,
+        "vibrato_hz": 5.5
+      },
+      "clack_timbre": {
+        "instrument": "woodblock",
+        "hard_midi": 76,
+        "soft_midi": 77,
+        "gain_db": -8
+      }
+    },
+    "S2": {
+      "id": "S2",
+      "name": "Child",
+      "channel": 2,
+      "instrument": "oboe",
+      "base_register_midi": 72,
+      "whistle_timbre": {
+        "attack_ms": 25,
+        "release_ms": 60,
+        "vibrato_cents": 14,
+        "vibrato_hz": 6.8
+      },
+      "clack_timbre": {
+        "instrument": "clave",
+        "hard_midi": 75,
+        "soft_midi": 76,
+        "gain_db": -6
+      }
+    }
+  },
+  "utterances": []
+}

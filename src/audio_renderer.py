@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+import mido
+import math
+
+from src.score_format import FitherScore, OnsetType, SyllableContour, WidthClass, width_class_ratio
+
+
+@dataclass
+class AudioRenderOptions:
+    sample_rate: int = 44100
+    soundfont_path: str = "/usr/share/sounds/sf2/FluidR3_GM.sf2"
+    mp3_quality: int = 2
+
+
+def _tempo_bpm_to_microseconds(tempo_bpm: float) -> int:
+    return int(60_000_000 / tempo_bpm)
+
+
+def _interpolate_upper_midi(utterance, rel_pos: float) -> int:
+    points = utterance.tune.anchor_points
+    if not points:
+        return 84
+    if rel_pos <= points[0].pos:
+        return points[0].upper_midi
+    if rel_pos >= points[-1].pos:
+        return points[-1].upper_midi
+
+    for left, right in zip(points, points[1:]):
+        if left.pos <= rel_pos <= right.pos:
+            span = max(right.pos - left.pos, 1e-6)
+            t = (rel_pos - left.pos) / span
+            midi = left.upper_midi + (right.upper_midi - left.upper_midi) * t
+            return int(round(midi))
+    return points[-1].upper_midi
+
+
+def _ratio_to_semitones(width: WidthClass) -> int:
+    hi, lo = width_class_ratio(width)
+    ratio = hi / lo
+    semitones = 12.0 * math.log2(ratio)
+    return int(round(semitones))
+
+
+def _schedule_note(
+    events: List[Tuple[int, mido.Message]],
+    channel: int,
+    note: int,
+    velocity: int,
+    start_tick: int,
+    duration_ticks: int,
+) -> None:
+    start_tick = max(0, int(start_tick))
+    end_tick = max(start_tick + 1, int(start_tick + duration_ticks))
+    events.append((start_tick, mido.Message("note_on", channel=channel, note=note, velocity=velocity, time=0)))
+    events.append((end_tick, mido.Message("note_off", channel=channel, note=note, velocity=0, time=0)))
+
+
+def _schedule_clack(events: List[Tuple[int, mido.Message]], note: int, tick: int, velocity: int = 96) -> None:
+    # MIDI channel 10 (index 9) is percussion by convention.
+    _schedule_note(events, channel=9, note=note, velocity=velocity, start_tick=tick, duration_ticks=32)
+
+
+def _gm_program_for_instrument(name: str) -> int:
+    # GM program numbers are 0-based in MIDI messages.
+    mapping = {
+        "piccolo": 72,
+        "flute": 73,
+        "alto flute": 73,
+        "oboe": 68,
+        "clarinet": 71,
+    }
+    return mapping.get(name.lower().strip(), 73)
+
+
+def _contour_end_interval(
+    contour: SyllableContour,
+    current_interval: int,
+    previous_interval: int | None,
+    next_interval: int | None,
+) -> int:
+    if contour == SyllableContour.PARALLEL:
+        return current_interval
+
+    if contour == SyllableContour.CONVERGING:
+        neighbor = next_interval if next_interval is not None else previous_interval
+        if neighbor is None:
+            return max(1, current_interval - max(1, current_interval // 2))
+        diff = neighbor - current_interval
+        step = max(1, math.ceil(abs(diff) / 2))
+        return max(1, current_interval + (_sign(diff) * step))
+
+    # DIVERGING: move away from adjacent interval by at least half the distance.
+    neighbor = previous_interval if previous_interval is not None else next_interval
+    if neighbor is None:
+        return current_interval + max(1, current_interval // 2)
+    diff = current_interval - neighbor
+    direction = _sign(diff) if diff != 0 else 1
+    step = max(1, math.ceil(abs(diff) / 2))
+    return max(1, current_interval + (direction * step))
+
+
+def _sign(value: int) -> int:
+    if value > 0:
+        return 1
+    if value < 0:
+        return -1
+    return 0
+
+
+def write_score_to_midi(score: FitherScore, midi_path: str | Path) -> Path:
+    midi_path = Path(midi_path)
+    midi_path.parent.mkdir(parents=True, exist_ok=True)
+
+    mid = mido.MidiFile(ticks_per_beat=score.global_params.ticks_per_beat)
+
+    tempo_track = mido.MidiTrack()
+    tempo_track.append(mido.MetaMessage("set_tempo", tempo=_tempo_bpm_to_microseconds(score.global_params.tempo_bpm), time=0))
+    mid.tracks.append(tempo_track)
+
+    whistle_tracks: Dict[str, List[Tuple[int, mido.Message]]] = {speaker_id: [] for speaker_id in score.speakers.keys()}
+    clack_events: List[Tuple[int, mido.Message]] = []
+
+    for utterance in score.utterances:
+        speaker = score.speakers[utterance.speaker]
+        channel = max(0, min(15, speaker.channel - 1))
+        if channel == 9:
+            # Keep channel 10 reserved for percussion.
+            channel = 10
+        total_syllable_ticks = sum(
+            syllable.duration_ticks for word in utterance.words for syllable in word.syllables
+        )
+        gap_count = max(len(utterance.words) - 1, 0)
+        inferred_word_gap = 0
+        if gap_count > 0:
+            inferred_word_gap = max(0, (utterance.duration_ticks - total_syllable_ticks) // gap_count)
+
+        # Flatten syllables so contour shaping can reference adjacent intervals.
+        syllable_stream: List[Tuple[int, Syllable]] = []
+        cursor = utterance.start_tick
+        for word_index, word in enumerate(utterance.words):
+            for syllable in word.syllables:
+                syllable_stream.append((cursor, syllable))
+                cursor += syllable.duration_ticks
+            if word_index < len(utterance.words) - 1:
+                cursor += inferred_word_gap
+
+        total_ticks = max(utterance.duration_ticks, 1)
+        interval_stream = [_ratio_to_semitones(syllable.width) for _, syllable in syllable_stream]
+
+        for i, (cursor, syllable) in enumerate(syllable_stream):
+            midpoint = cursor + max(1, syllable.duration_ticks) // 2
+            rel_pos = (midpoint - utterance.start_tick) / total_ticks
+            upper = _interpolate_upper_midi(utterance, rel_pos)
+            register_shift = speaker.base_register_midi - 79
+            upper = max(0, min(127, upper + register_shift))
+            interval = interval_stream[i]
+            previous_interval = interval_stream[i - 1] if i > 0 else None
+            next_interval = interval_stream[i + 1] if i < len(interval_stream) - 1 else None
+            end_interval = _contour_end_interval(
+                syllable.contour, interval, previous_interval, next_interval
+            )
+            lower = max(0, upper - interval)
+            lower_end = max(0, upper - end_interval)
+
+            whistle_start = cursor + syllable.whistle_offset_ticks
+            duration = max(1, syllable.duration_ticks - syllable.whistle_offset_ticks)
+
+            if syllable.contour == SyllableContour.PARALLEL:
+                _schedule_note(whistle_tracks[utterance.speaker], channel, upper, 84, whistle_start, duration)
+                _schedule_note(whistle_tracks[utterance.speaker], channel, lower, 76, whistle_start, duration)
+            else:
+                first = max(1, duration // 2)
+                second = max(1, duration - first)
+                _schedule_note(whistle_tracks[utterance.speaker], channel, upper, 84, whistle_start, duration)
+                _schedule_note(whistle_tracks[utterance.speaker], channel, lower, 74, whistle_start, first)
+                _schedule_note(
+                    whistle_tracks[utterance.speaker],
+                    channel,
+                    lower_end,
+                    74,
+                    whistle_start + first,
+                    second,
+                )
+
+            if syllable.onset != OnsetType.NONE:
+                if syllable.onset == OnsetType.SOFT:
+                    clack_note = speaker.clack_timbre.soft_midi or 77
+                else:
+                    clack_note = speaker.clack_timbre.hard_midi or 76
+                _schedule_clack(clack_events, note=clack_note, tick=cursor + syllable.clack_offset_ticks)
+
+    for speaker_id, events in whistle_tracks.items():
+        track = mido.MidiTrack()
+        track.append(mido.MetaMessage("track_name", name=f"{speaker_id}-whistle", time=0))
+        speaker = score.speakers[speaker_id]
+        channel = max(0, min(15, speaker.channel - 1))
+        if channel == 9:
+            channel = 10
+        track.append(
+            mido.Message(
+                "program_change",
+                channel=channel,
+                program=_gm_program_for_instrument(speaker.instrument),
+                time=0,
+            )
+        )
+        events.sort(key=lambda item: (item[0], 0 if item[1].type == "note_off" else 1))
+        last_tick = 0
+        for abs_tick, msg in events:
+            msg.time = max(0, abs_tick - last_tick)
+            track.append(msg)
+            last_tick = abs_tick
+        mid.tracks.append(track)
+
+    clack_track = mido.MidiTrack()
+    clack_track.append(mido.MetaMessage("track_name", name="clacks", time=0))
+    clack_events.sort(key=lambda item: (item[0], 0 if item[1].type == "note_off" else 1))
+    last_tick = 0
+    for abs_tick, msg in clack_events:
+        msg.time = max(0, abs_tick - last_tick)
+        clack_track.append(msg)
+        last_tick = abs_tick
+    mid.tracks.append(clack_track)
+
+    mid.save(str(midi_path))
+    return midi_path
+
+
+def render_midi_to_wav(midi_path: str | Path, wav_path: str | Path, options: AudioRenderOptions) -> Path:
+    midi_path = Path(midi_path)
+    wav_path = Path(wav_path)
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "fluidsynth",
+            "-ni",
+            options.soundfont_path,
+            str(midi_path),
+            "-F",
+            str(wav_path),
+            "-r",
+            str(options.sample_rate),
+        ],
+        check=True,
+    )
+    return wav_path
+
+
+def render_wav_to_mp3(wav_path: str | Path, mp3_path: str | Path, options: AudioRenderOptions) -> Path:
+    wav_path = Path(wav_path)
+    mp3_path = Path(mp3_path)
+    mp3_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(wav_path),
+            "-codec:a",
+            "libmp3lame",
+            "-q:a",
+            str(options.mp3_quality),
+            str(mp3_path),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return mp3_path
