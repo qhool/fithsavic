@@ -5,6 +5,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+try:
+    import yaml as _yaml  # noqa: F401
+    HAS_YAML = True
+except ModuleNotFoundError:
+    HAS_YAML = False
+
 from src.romanization_parser import (
     parse_dialogue,
     parse_dialogue_line,
@@ -131,3 +137,28 @@ def test_parse_dialogue_strips_trailing_comments():
     line2 = parse_dialogue_line("S2: < k<′ ⟦?0⟧ // trailing")
     assert line2["speaker"] == "S2"
     assert line2["utterance"]["mood"]["raw"] == "?0"
+
+
+@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
+def test_parse_dialogue_with_yaml_front_matter():
+    text = """---
+title: Sample
+version: 1
+speakers:
+  S1: Adult
+  S2: Child
+---
+S1: k
+S2: q
+"""
+    parsed = parse_dialogue(text)
+    assert parsed["metadata"]["title"] == "Sample"
+    assert parsed["metadata"]["version"] == 1
+    assert parsed["metadata"]["speakers"]["S1"] == "Adult"
+    assert len(parsed["lines"]) == 2
+
+
+@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
+def test_parse_dialogue_rejects_non_mapping_front_matter():
+    with pytest.raises(ValueError):
+        parse_dialogue("---\n- one\n- two\n---\nS1: k")

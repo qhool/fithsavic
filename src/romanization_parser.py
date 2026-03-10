@@ -1,6 +1,11 @@
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    import yaml
+except ModuleNotFoundError:  # pragma: no cover - exercised when optional dep is missing
+    yaml = None
+
 
 WIDTH_NAME_BY_LEVEL = {
     0: "narrow",
@@ -44,6 +49,48 @@ def _strip_comment(line: str) -> str:
     if not cut_indices:
         return line
     return line[: min(cut_indices)].rstrip()
+
+
+def _extract_yaml_front_matter(text: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """
+    Extract optional YAML front matter.
+
+    Format:
+    ---
+    key: value
+    ---
+    dialogue lines...
+    """
+    normalized = _normalize_input(text)
+    if not normalized.startswith("---"):
+        return None, normalized
+
+    lines = normalized.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, normalized
+
+    end_index: Optional[int] = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_index = idx
+            break
+
+    if end_index is None:
+        raise ValueError("Unterminated YAML front matter block")
+
+    front_matter_text = "\n".join(lines[1:end_index])
+    body_text = "\n".join(lines[end_index + 1 :])
+
+    if yaml is None:
+        raise ValueError("YAML front matter requires PyYAML. Install dependency 'pyyaml'.")
+
+    parsed = yaml.safe_load(front_matter_text) if front_matter_text.strip() else {}
+    if parsed is None:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        raise ValueError("YAML front matter must be a mapping/object at the top level")
+
+    return parsed, body_text
 
 
 def _parse_width(word: str, index: int) -> Tuple[Optional[int], int]:
@@ -230,10 +277,11 @@ def parse_dialogue_line(line: str) -> Dict[str, Any]:
 
 
 def parse_dialogue(text: str) -> Dict[str, Any]:
+    metadata, body = _extract_yaml_front_matter(text)
     lines = []
-    for raw_line in _normalize_input(text).splitlines():
+    for raw_line in _normalize_input(body).splitlines():
         cleaned = _strip_comment(raw_line).strip()
         if cleaned:
             lines.append(cleaned)
     parsed = [parse_dialogue_line(line) for line in lines]
-    return {"type": "dialogue", "lines": parsed}
+    return {"type": "dialogue", "metadata": metadata, "lines": parsed}

@@ -2,3 +2,4 @@
 lxml
 svgwrite
 mido
+pyyaml
