@@ -97,6 +97,7 @@ def test_parse_dialogue_line_with_speaker():
     parsed = parse_dialogue_line("S1: q<′ k″ = ⟦.>⟧")
     assert parsed["type"] == "dialogueLine"
     assert parsed["speaker"] == "S1"
+    assert parsed["direction"] is None
     assert len(parsed["utterance"]["words"]) == 3
     assert parsed["utterance"]["mood"]["raw"] == ".>"
 
@@ -119,6 +120,13 @@ def test_parse_dialogue_line_rejects_invalid_speaker_id():
 def test_parse_dialogue_line_rejects_missing_colon():
     with pytest.raises(ValueError):
         parse_dialogue_line("S1 k")
+
+
+def test_parse_dialogue_line_with_direction_parenthetical():
+    parsed = parse_dialogue_line("S1 (slowly): q<′ k″ = ⟦.>⟧")
+    assert parsed["speaker"] == "S1"
+    assert parsed["direction"] == "slowly"
+    assert parsed["utterance"]["mood"]["raw"] == ".>"
 
 
 def test_parse_dialogue_ignores_full_line_comments():

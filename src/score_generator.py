@@ -161,12 +161,22 @@ def _utterance_text(utterance_ast: Dict[str, Any]) -> str:
 
 
 def _word_to_score_word(word_ast: Dict[str, Any], options: ScoreGenerationOptions) -> Word:
+    return _word_to_score_word_with_timing(
+        word_ast,
+        syllable_duration_ticks=options.syllable_duration_ticks,
+        whistle_offset_ticks=options.whistle_offset_ticks,
+    )
+
+
+def _word_to_score_word_with_timing(
+    word_ast: Dict[str, Any], *, syllable_duration_ticks: int, whistle_offset_ticks: int
+) -> Word:
     syllables: List[Syllable] = []
     for syllable_ast in word_ast.get("syllables", []):
         onset = OnsetType(syllable_ast["onset"])
         contour = SyllableContour(syllable_ast["contour"])
         width = WidthClass(int(syllable_ast["widthLevel"]))
-        whistle_offset = options.whistle_offset_ticks
+        whistle_offset = whistle_offset_ticks
         clack_offset = 0
         if onset == OnsetType.NONE:
             whistle_offset = 0
@@ -175,12 +185,53 @@ def _word_to_score_word(word_ast: Dict[str, Any], options: ScoreGenerationOption
                 onset=onset,
                 contour=contour,
                 width=width,
-                duration_ticks=options.syllable_duration_ticks,
+                duration_ticks=syllable_duration_ticks,
                 clack_offset_ticks=clack_offset,
                 whistle_offset_ticks=whistle_offset,
             )
         )
     return Word(romanized=word_ast["raw"], syllables=syllables)
+
+
+def _line_timing_overrides(
+    dialogue: Dict[str, Any], line: Dict[str, Any], options: ScoreGenerationOptions
+) -> Dict[str, int]:
+    defaults = {
+        "syllable_duration_ticks": options.syllable_duration_ticks,
+        "word_gap_ticks": options.word_gap_ticks,
+        "line_gap_ticks": options.line_gap_ticks,
+        "speaker_change_gap_ticks": options.speaker_change_gap_ticks,
+        "whistle_offset_ticks": options.whistle_offset_ticks,
+    }
+
+    metadata = dialogue.get("metadata")
+    if not isinstance(metadata, dict):
+        return defaults
+
+    timing_map = metadata.get("speech_timing")
+    if not isinstance(timing_map, dict):
+        return defaults
+
+    direction = line.get("direction")
+    if not direction:
+        return defaults
+
+    profile = timing_map.get(direction)
+    if profile is None:
+        profile = timing_map.get(str(direction).lower())
+    if not isinstance(profile, dict):
+        return defaults
+
+    out = defaults.copy()
+    for key in defaults.keys():
+        if key in profile:
+            out[key] = int(profile[key])
+    if "rate_scale" in profile:
+        scale = float(profile["rate_scale"])
+        if scale > 0:
+            for key in defaults.keys():
+                out[key] = max(1, int(round(out[key] * scale)))
+    return out
 
 
 def generate_score_from_parsed_dialogue(
@@ -193,12 +244,20 @@ def generate_score_from_parsed_dialogue(
     start_tick = 0
     for idx, line in enumerate(dialogue.get("lines", [])):
         utterance_ast = line["utterance"]
-        words = [_word_to_score_word(word, options) for word in utterance_ast.get("words", [])]
+        timing = _line_timing_overrides(dialogue, line, options)
+        words = [
+            _word_to_score_word_with_timing(
+                word,
+                syllable_duration_ticks=timing["syllable_duration_ticks"],
+                whistle_offset_ticks=timing["whistle_offset_ticks"],
+            )
+            for word in utterance_ast.get("words", [])
+        ]
 
         syllable_count = sum(len(word.syllables) for word in words)
-        duration_ticks = syllable_count * options.syllable_duration_ticks
+        duration_ticks = syllable_count * timing["syllable_duration_ticks"]
         if words:
-            duration_ticks += (len(words) - 1) * options.word_gap_ticks
+            duration_ticks += (len(words) - 1) * timing["word_gap_ticks"]
 
         utterances.append(
             Utterance(
@@ -215,9 +274,9 @@ def generate_score_from_parsed_dialogue(
         if idx < len(dialogue.get("lines", [])) - 1:
             next_speaker = dialogue["lines"][idx + 1]["speaker"]
             if next_speaker != line["speaker"]:
-                gap_ticks = options.speaker_change_gap_ticks
+                gap_ticks = timing["speaker_change_gap_ticks"]
             else:
-                gap_ticks = options.line_gap_ticks
+                gap_ticks = timing["line_gap_ticks"]
         else:
             gap_ticks = 0
         start_tick += duration_ticks + gap_ticks

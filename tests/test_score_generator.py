@@ -1,6 +1,8 @@
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.romanization_parser import parse_dialogue
@@ -10,6 +12,12 @@ from src.score_generator import (
     generate_score_from_dialogue_text,
     generate_score_from_parsed_dialogue,
 )
+
+try:
+    import yaml as _yaml  # noqa: F401
+    HAS_YAML = True
+except ModuleNotFoundError:
+    HAS_YAML = False
 
 
 def test_generate_score_from_dialogue_text():
@@ -53,7 +61,7 @@ def test_generation_options_affect_timing():
 
 
 def test_sample_dialogue_parsing_and_score_generation_end_to_end():
-    sample_path = Path(__file__).resolve().parents[1] / "examples" / "sample_dialogue.txt"
+    sample_path = Path(__file__).resolve().parents[1] / "examples" / "sample_dialogue.fir"
     dialogue_text = sample_path.read_text(encoding="utf-8")
 
     parsed = parse_dialogue(dialogue_text)
@@ -86,3 +94,27 @@ def test_line_gaps_same_speaker_vs_speaker_change():
     gap_same = u2.start_tick - (u1.start_tick + u1.duration_ticks)
     gap_change = u3.start_tick - (u2.start_tick + u2.duration_ticks)
     assert gap_change > gap_same
+
+
+@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
+def test_directional_timing_profile_from_front_matter():
+    dialogue = """---
+speech_timing:
+  slowly:
+    syllable_duration_ticks: 240
+    word_gap_ticks: 40
+    line_gap_ticks: 120
+---
+S1 (slowly): k q
+S1: k q
+"""
+    score = generate_score_from_dialogue_text(dialogue)
+    u1, u2 = score.utterances
+
+    # u1: 2 syllables * 240 + 1 gap * 40
+    assert u1.duration_ticks == 520
+    # u2 uses defaults (150, 12): 2*150 + 12
+    assert u2.duration_ticks == 312
+
+    # Start of second line should include custom line gap from first line profile.
+    assert u2.start_tick == u1.start_tick + u1.duration_ticks + 120

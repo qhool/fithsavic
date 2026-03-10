@@ -1,14 +1,14 @@
 # Fithsavic Layout System
 
-This project transforms a custom DSL for the fithsavic writing system into SVG images. It includes:
-- A parser for the DSL
-- A layout engine for arranging glyphs
-- An SVG renderer
+This project transforms Fithsavic romanization into writing (SVG) and audio outputs. It includes:
+- Romanization parsing and score generation
+- A layout engine for arranging glyph clusters
+- SVG and audio rendering pipelines
 
 ## Project Structure
 - `src/`: Main source code
 - `tests/`: Unit tests
-- `examples/`: Example DSL files
+- `examples/`: Example `.fir` romanization files and templates
 
 ## Setup
 1. Ensure Python 3.8+ is installed.
@@ -18,27 +18,23 @@ This project transforms a custom DSL for the fithsavic writing system into SVG i
    ```
 
 ## Usage
-- Place DSL files in `examples/`.
-- Run the main script to generate SVG:
-   ```bash
-   python src/main.py examples/sample.dsl
-   ```
-- Sample dialogue input for score generation is available at `examples/sample_dialogue.txt`.
+- Sample dialogue input is available at `examples/sample_dialogue.fir`.
 - A two-speaker score template is available at `examples/sample_score_template.json`.
 
-Generate predefined single-cluster examples:
+Convert one or more `.fir` inputs to score/audio/SVG:
 ```bash
-python scripts/generate_cluster_examples.py
+./firtool examples/sample_dialogue.fir --out-dir generated
 ```
-Optional:
+Convert all example `.fir` files:
 ```bash
-python scripts/generate_cluster_examples.py --ids C1 C3 C9 --out-dir examples/clusters
+./firtool examples/*.fir --out-dir generated
 ```
-
-Generate a combined bottom-to-top, right-to-left column layout:
-```bash
-python scripts/generate_column_sequence.py --columns 2 --out examples/clusters_2col.svg
-```
+For each input basename `name.fir`, this generates:
+- `generated/name.score.json`
+- `generated/name.mid`
+- `generated/name.wav`
+- `generated/name.mp3`
+- `generated/name.svg`
 
 ## Testing
 Run tests with:

@@ -28,6 +28,9 @@ FORCE_SYMBOLS = {"~", "^"}
 KNOWLEDGE_SYMBOLS = {">", '"', "="}
 DISCOURSE_SYMBOLS = {":", ";", "*"}
 SPEAKER_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+SPEAKER_LINE_RE = re.compile(
+    r"^(?P<speaker>[A-Za-z][A-Za-z0-9_-]*)(?:\s*\((?P<direction>[^)]+)\))?\s*:\s*(?P<utterance>.+)$"
+)
 
 
 def _normalize_input(text: str) -> str:
@@ -254,12 +257,13 @@ def parse_dialogue_line(line: str) -> Dict[str, Any]:
     normalized = _strip_comment(_normalize_input(line)).strip()
     if not normalized:
         raise ValueError("Cannot parse empty dialogue line")
-    if ":" not in normalized:
-        raise ValueError("Dialogue line must contain ':' separator")
+    match = SPEAKER_LINE_RE.match(normalized)
+    if not match:
+        raise ValueError("Dialogue line must match 'SPEAKER: utterance' or 'SPEAKER (direction): utterance'")
 
-    speaker, utterance = normalized.split(":", 1)
-    speaker = speaker.strip()
-    utterance = utterance.strip()
+    speaker = match.group("speaker").strip()
+    direction = (match.group("direction") or "").strip() or None
+    utterance = match.group("utterance").strip()
 
     if not speaker:
         raise ValueError("Dialogue line speaker ID is empty")
@@ -272,6 +276,7 @@ def parse_dialogue_line(line: str) -> Dict[str, Any]:
         "type": "dialogueLine",
         "raw": normalized,
         "speaker": speaker,
+        "direction": direction,
         "utterance": parse_romanization(utterance),
     }
 
