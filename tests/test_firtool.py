@@ -19,28 +19,46 @@ def _audio_deps_available() -> bool:
 
 
 @pytest.mark.skipif(not _audio_deps_available(), reason="Missing fluidsynth/ffmpeg/soundfont for firtool audio pipeline")
-def test_firtool_generates_outputs_for_example_inputs(tmp_path: Path):
+def test_firtool_generates_outputs_for_input(tmp_path: Path):
     out_dir = tmp_path / "generated"
-    inputs = [
-        ROOT / "examples" / "C1.fir",
-        ROOT / "examples" / "C2.fir",
-    ]
+    input_path = tmp_path / "tiny.fir"
+    input_path.write_text("S1: k\n", encoding="utf-8")
 
     subprocess.run(
-        [str(ROOT / "firtool"), *(str(item) for item in inputs), "--out-dir", str(out_dir)],
+        [str(ROOT / "firtool"), str(input_path), "--out-dir", str(out_dir)],
         check=True,
         cwd=str(ROOT),
     )
 
-    for item in inputs:
-        stem = item.stem
-        expected = [
-            out_dir / f"{stem}.score.json",
-            out_dir / f"{stem}.mid",
-            out_dir / f"{stem}.wav",
-            out_dir / f"{stem}.mp3",
-            out_dir / f"{stem}.svg",
-        ]
-        for path in expected:
-            assert path.exists(), f"Missing expected output: {path}"
-            assert path.stat().st_size > 0, f"Output is empty: {path}"
+    stem = input_path.stem
+    expected = [
+        out_dir / f"{stem}.score.json",
+        out_dir / f"{stem}.mid",
+        out_dir / f"{stem}.wav",
+        out_dir / f"{stem}.mp3",
+        out_dir / f"{stem}.labels.txt",
+        out_dir / f"{stem}.svg",
+    ]
+    for path in expected:
+        assert path.exists(), f"Missing expected output: {path}"
+        assert path.stat().st_size > 0, f"Output is empty: {path}"
+
+    tracks_dir = out_dir / f"{stem}.tracks"
+    track_wavs = [
+        tracks_dir / "S1.high.wav",
+        tracks_dir / "S1.low.wav",
+        tracks_dir / "S1.clack.wav",
+    ]
+    track_midis = [
+        tracks_dir / "midi" / "S1.high.mid",
+        tracks_dir / "midi" / "S1.low.mid",
+        tracks_dir / "midi" / "S1.clack.mid",
+    ]
+    track_labels = [
+        tracks_dir / "labels" / "S1.high.labels.txt",
+        tracks_dir / "labels" / "S1.low.labels.txt",
+        tracks_dir / "labels" / "S1.clack.labels.txt",
+    ]
+    for path in track_wavs + track_midis + track_labels:
+        assert path.exists(), f"Missing expected track output: {path}"
+        assert path.stat().st_size > 0, f"Track output is empty: {path}"

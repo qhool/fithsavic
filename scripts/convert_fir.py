@@ -8,7 +8,14 @@ from typing import Any, Dict, List
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.audio_renderer import AudioRenderOptions, render_midi_to_wav, render_wav_to_mp3, write_score_to_midi
+from src.audio_renderer import (
+    AudioRenderOptions,
+    render_midi_to_wav,
+    render_wav_to_mp3,
+    write_score_to_midi,
+    write_score_tracks_to_wav,
+)
+from src.audacity_labels import write_audacity_labels
 from src.layout_engine import layout_clusters_columns, layout_glyphs
 from src.romanization_parser import parse_dialogue, parse_romanization
 from src.romanization_to_glyph import dialogue_ast_to_clusters, romanization_ast_to_clusters
@@ -100,6 +107,7 @@ def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOpti
     midi_path = out_dir / f"{stem}.mid"
     wav_path = out_dir / f"{stem}.wav"
     mp3_path = out_dir / f"{stem}.mp3"
+    labels_path = out_dir / f"{stem}.labels.txt"
     svg_path = out_dir / f"{stem}.svg"
 
     score_path.write_text(score.to_json(indent=2), encoding="utf-8")
@@ -113,6 +121,26 @@ def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOpti
 
     render_wav_to_mp3(wav_path, mp3_path, audio_options)
     print(f"Wrote {mp3_path}")
+
+    write_audacity_labels(score, labels_path, include_words=True, include_syllables=False)
+    print(f"Wrote {labels_path}")
+
+    tracks_dir = out_dir / f"{stem}.tracks"
+    write_score_tracks_to_wav(score, tracks_dir, audio_options)
+    print(f"Wrote track WAVs in {tracks_dir}")
+
+    track_labels_dir = tracks_dir / "labels"
+    for speaker_id in score.speakers.keys():
+        for suffix in ("high", "low", "clack"):
+            label_path = track_labels_dir / f"{speaker_id}.{suffix}.labels.txt"
+            write_audacity_labels(
+                score,
+                label_path,
+                include_words=True,
+                include_syllables=False,
+                speaker_id=speaker_id,
+            )
+    print(f"Wrote track labels in {track_labels_dir}")
 
     svg = render_svg(_layout_from_metadata(metadata, clusters))
     svg_path.write_text(svg, encoding="utf-8")

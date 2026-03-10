@@ -34,7 +34,14 @@ For each input basename `name.fir`, this generates:
 - `generated/name.mid`
 - `generated/name.wav`
 - `generated/name.mp3`
+- `generated/name.labels.txt` (Audacity labels)
 - `generated/name.svg`
+- `generated/name.tracks/`
+  - `Sx.high.wav` (prosody line)
+  - `Sx.low.wav` (semantic line)
+  - `Sx.clack.wav` (clacks)
+  - `midi/Sx.high.mid`, `midi/Sx.low.mid`, `midi/Sx.clack.mid`
+  - `labels/Sx.high.labels.txt`, `labels/Sx.low.labels.txt`, `labels/Sx.clack.labels.txt`
 
 ## Testing
 Run tests with:
