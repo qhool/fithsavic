@@ -24,7 +24,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--out",
-        default=str(ROOT / "examples" / "clusters_2col.svg"),
+        default=str(ROOT / "generated" / "clusters_2col.svg"),
         help="Output SVG file path.",
     )
     args = parser.parse_args()
@@ -42,4 +42,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

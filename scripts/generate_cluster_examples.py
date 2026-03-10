@@ -25,7 +25,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--out-dir",
-        default=str(ROOT / "examples" / "clusters"),
+        default=str(ROOT / "generated" / "clusters"),
         help="Output directory for generated SVG files.",
     )
     parser.add_argument(
@@ -56,4 +56,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

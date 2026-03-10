@@ -11,10 +11,12 @@ from src.score_generator import generate_score_from_dialogue_text
 
 def main() -> int:
     dialogue_path = ROOT / "examples" / "sample_dialogue.txt"
-    score_json_path = ROOT / "examples" / "sample_dialogue.score.json"
-    midi_path = ROOT / "examples" / "sample_dialogue.mid"
-    wav_path = ROOT / "examples" / "sample_dialogue.wav"
-    mp3_path = ROOT / "examples" / "sample_dialogue.mp3"
+    out_dir = ROOT / "generated" / "audio"
+    score_json_path = out_dir / "sample_dialogue.score.json"
+    midi_path = out_dir / "sample_dialogue.mid"
+    wav_path = out_dir / "sample_dialogue.wav"
+    mp3_path = out_dir / "sample_dialogue.mp3"
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     dialogue = dialogue_path.read_text(encoding="utf-8")
     score = generate_score_from_dialogue_text(dialogue)

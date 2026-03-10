@@ -24,6 +24,7 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+generated/
 
 # OS/editor noise
 .DS_Store
