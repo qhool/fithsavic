@@ -1,0 +1,220 @@
+{
+  "format": "fither-score-v2",
+  "global": {
+    "time_unit": "s",
+    "scale": {
+      "kind": "ratio",
+      "period_ratio": 2.0,
+      "steps": [
+        {
+          "ratio_num": 1,
+          "ratio_den": 1,
+          "label": "0"
+        },
+        {
+          "ratio_num": 9,
+          "ratio_den": 8,
+          "label": "1"
+        },
+        {
+          "ratio_num": 5,
+          "ratio_den": 4,
+          "label": "2"
+        },
+        {
+          "ratio_num": 4,
+          "ratio_den": 3,
+          "label": "3"
+        },
+        {
+          "ratio_num": 3,
+          "ratio_den": 2,
+          "label": "4"
+        }
+      ]
+    },
+    "neutral_reference": {
+      "basis": "neutral_upper"
+    }
+  },
+  "speakers": {
+    "S1": {
+      "id": "S1",
+      "name": "Adult"
+    },
+    "S2": {
+      "id": "S2",
+      "name": "Child"
+    }
+  },
+  "chunks": [
+    {
+      "id": "c1",
+      "speaker": "S1",
+      "start": 0.0,
+      "duration": 1.2,
+      "upper_notes": [
+        {
+          "start": 0.03,
+          "duration": 0.42,
+          "pitch": {
+            "degree": 4,
+            "octave": 0,
+            "alter": 0.0,
+            "basis": "neutral_upper"
+          },
+          "ornaments": [
+            {
+              "kind": "vibrato",
+              "start": 0.12,
+              "end": 0.36,
+              "depth": 0.1,
+              "rate_hz": 5.5,
+              "shape": "sine"
+            }
+          ]
+        }
+      ],
+      "lower_notes": [
+        {
+          "start": 0.03,
+          "duration": 0.42,
+          "pitch": {
+            "degree": 3,
+            "octave": 0,
+            "alter": 0.0,
+            "basis": "neutral_lower"
+          },
+          "ornaments": []
+        }
+      ],
+      "clacks": [
+        {
+          "start": 0.0,
+          "clack_type": "hard"
+        }
+      ],
+      "expression": [
+        {
+          "channel": "volume",
+          "signal": [
+            [
+              0.0,
+              "15*t"
+            ],
+            [
+              0.05,
+              "0.75 - 0.17647058823529413*(t - 0.05)"
+            ],
+            [
+              0.9,
+              "0.60 - 2.0*(t - 0.9)"
+            ]
+          ]
+        },
+        {
+          "channel": "brightness",
+          "signal": "0.35 + 0.225*t"
+        },
+        {
+          "channel": "noisiness",
+          "signal": [
+            [
+              0.0,
+              "0.05 + 0.14285714285714288*t"
+            ],
+            [
+              0.7,
+              "0.15 - 0.14*(t - 0.7)"
+            ]
+          ]
+        },
+        {
+          "channel": "roughness",
+          "signal": [
+            [
+              0.0,
+              "0.03 + 0.37777777777777777*t"
+            ],
+            [
+              0.45,
+              "0.20 - 0.18666666666666668*(t - 0.45)"
+            ]
+          ]
+        },
+        {
+          "channel": "color",
+          "signal": "0.40 + 0.26666666666666666*t"
+        }
+      ],
+      "subtitles": [
+        {
+          "start": 0.0,
+          "end": 1.2,
+          "blocks": [
+            {
+              "name": "romanization",
+              "description": "ASCII romanization with explicit token spans",
+              "tokenization": "explicit",
+              "lines": [
+                {
+                  "text": "q>a ke mi",
+                  "token_spans": [
+                    {
+                      "start": 0,
+                      "end": 3
+                    },
+                    {
+                      "start": 4,
+                      "end": 6
+                    },
+                    {
+                      "start": 7,
+                      "end": 9
+                    }
+                  ],
+                  "time_indices": [
+                    0.0,
+                    0.35,
+                    0.72
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "gloss",
+              "description": "Morpheme gloss",
+              "tokenization": "words",
+              "lines": [
+                {
+                  "text": "toward see 1sg",
+                  "time_indices": [
+                    0.0,
+                    0.35,
+                    0.72
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "translation",
+              "description": "English subtitle",
+              "tokenization": "words",
+              "lines": [
+                {
+                  "text": "I see it approaching.",
+                  "time_indices": [
+                    0.0,
+                    0.25,
+                    0.25,
+                    0.72
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

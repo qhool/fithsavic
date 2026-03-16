@@ -1,5 +1,6 @@
 # requirements for fithsavic layout system
 lxml
-svgwrite
 mido
+pydantic>=2,<3
 pyyaml
+svgwrite
