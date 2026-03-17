@@ -4,28 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.schemas.common import Signal
-
-
-class FunctionDef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    args: list[str]
-    expr: str
-
-    @model_validator(mode="after")
-    def validate_args(self) -> "FunctionDef":
-        if len(set(self.args)) != len(self.args):
-            raise ValueError("function args must be unique")
-        return self
-
-
-class Globals(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    constants: dict[str, float] = Field(default_factory=dict)
-    variables: dict[str, float] = Field(default_factory=dict)
-    functions: dict[str, FunctionDef] = Field(default_factory=dict)
+from src.schemas.common import ExpressionContext, Signal
 
 
 class Respiration(BaseModel):
@@ -92,7 +71,6 @@ class Meta(BaseModel):
     time_unit: str = "s"
     value_domain: str = "normalized"
     value_range: tuple[float, float] = (0.0, 1.0)
-    expression_language: str = "fvmath-1"
 
     @model_validator(mode="after")
     def validate_fixed_values(self) -> "Meta":
@@ -102,8 +80,6 @@ class Meta(BaseModel):
             raise ValueError("meta.value_domain must be 'normalized'")
         if self.value_range != (0.0, 1.0):
             raise ValueError("meta.value_range must be [0.0, 1.0]")
-        if self.expression_language != "fvmath-1":
-            raise ValueError("meta.expression_language must be 'fvmath-1'")
         return self
 
 
@@ -112,8 +88,8 @@ class VocalMotorControl(BaseModel):
 
     format: str = "fither-vocal-motor-control-v1"
     meta: Meta
+    expression_context: ExpressionContext = Field(default_factory=ExpressionContext)
     channels: Channels
-    globals: Globals = Field(default_factory=Globals)
 
     @model_validator(mode="after")
     def validate_format(self) -> "VocalMotorControl":

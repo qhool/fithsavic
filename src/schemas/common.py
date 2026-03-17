@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, TypeAlias
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 Piece: TypeAlias = float | str
@@ -31,3 +31,31 @@ def validate_signal(value: RawSignal) -> RawSignal:
 
 
 Signal = Annotated[RawSignal, AfterValidator(validate_signal)]
+
+
+class FunctionDef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    args: list[str]
+    expr: str
+
+    @model_validator(mode="after")
+    def validate_args(self) -> "FunctionDef":
+        if len(set(self.args)) != len(self.args):
+            raise ValueError("function args must be unique")
+        return self
+
+
+class ExpressionContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expression_language: str = "fvmath-1"
+    constants: dict[str, float] = Field(default_factory=dict)
+    variables: dict[str, float] = Field(default_factory=dict)
+    functions: dict[str, FunctionDef] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_language(self) -> "ExpressionContext":
+        if self.expression_language != "fvmath-1":
+            raise ValueError("expression_context.expression_language must be 'fvmath-1'")
+        return self

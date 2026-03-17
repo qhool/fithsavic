@@ -6,8 +6,26 @@
     "value_range": [
       0.0,
       1.0
-    ],
-    "expression_language": "fvmath-1"
+    ]
+  },
+  "expression_context": {
+    "expression_language": "fvmath-1",
+    "constants": {
+      "base_tension": 0.62,
+      "jaw_wobble": 0.08
+    },
+    "variables": {
+      "vibrato_hz": 5.0
+    },
+    "functions": {
+      "osc": {
+        "args": [
+          "t",
+          "freq"
+        ],
+        "expr": "sin(2*pi*freq*t)"
+      }
+    }
   },
   "channels": {
     "respiration": {
@@ -16,7 +34,7 @@
       "inspiratory_brake": 0.0
     },
     "syrinx_left": {
-      "labial_tension": "0.62 + 0.04*sin(2*pi*5*t)",
+      "labial_tension": "base_tension + 0.04*osc(t, vibrato_hz)",
       "medial_adduction": 0.78,
       "lateral_abduction": 0.15
     },
@@ -44,7 +62,7 @@
         ],
         [
           0.2,
-          "0.30 + 0.08*sin(2*pi*1.5*t)"
+          "0.30 + jaw_wobble*sin(2*pi*1.5*t)"
         ]
       ],
       "clacks": [

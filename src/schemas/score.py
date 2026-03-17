@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.schemas.common import Signal
+from src.schemas.common import ExpressionContext, Signal
 
 
 class ExpressionChannel(str, Enum):
@@ -387,6 +387,7 @@ class FitherScoreV2(BaseModel):
 
     format: Literal["fither-score-v2"] = "fither-score-v2"
     global_: ScoreGlobal = Field(validation_alias="global", serialization_alias="global")
+    expression_context: ExpressionContext = Field(default_factory=ExpressionContext)
     speakers: dict[str, Speaker]
     chunks: list[Chunk]
 
