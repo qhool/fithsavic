@@ -51,6 +51,31 @@ def test_score_v2_rejects_expression_signal_past_chunk_end():
         FitherScoreV2.model_validate(payload)
 
 
+def test_score_v2_accepts_overlapping_chunks_for_different_speakers():
+    payload = copy.deepcopy(_load_fixture("fither_score_v2_example.json"))
+    overlapping_chunk = copy.deepcopy(payload["chunks"][0])
+    overlapping_chunk["id"] = "c2"
+    overlapping_chunk["speaker"] = "S2"
+    overlapping_chunk["start"] = 0.6
+    payload["chunks"].append(overlapping_chunk)
+
+    score = FitherScoreV2.model_validate(payload)
+
+    assert len(score.chunks) == 2
+
+
+def test_score_v2_rejects_overlapping_chunks_for_same_speaker():
+    payload = copy.deepcopy(_load_fixture("fither_score_v2_example.json"))
+    overlapping_chunk = copy.deepcopy(payload["chunks"][0])
+    overlapping_chunk["id"] = "c2"
+    overlapping_chunk["speaker"] = "S1"
+    overlapping_chunk["start"] = 0.6
+    payload["chunks"].append(overlapping_chunk)
+
+    with pytest.raises(ValidationError):
+        FitherScoreV2.model_validate(payload)
+
+
 def test_vocal_motor_fixture_validates_and_roundtrips():
     payload = _load_fixture("vocal_motor_control_example.json")
 
@@ -60,16 +85,42 @@ def test_vocal_motor_fixture_validates_and_roundtrips():
     assert decoded == control
     assert decoded.speakers == control.speakers
     assert decoded.expression_context.functions["osc"].args == ["t", "freq"]
-    assert decoded.channels.jaw.clacks[0].closure_drive == pytest.approx(0.95)
+    assert decoded.chunks[0].channels.jaw.clacks[0].closure_drive == pytest.approx(0.95)
     assert decoded.model_dump(mode="json")["format"] == payload["format"]
 
 
 def test_vocal_motor_rejects_unsorted_piecewise_signal():
     payload = copy.deepcopy(_load_fixture("vocal_motor_control_example.json"))
-    payload["channels"]["jaw"]["position"] = [
+    payload["chunks"][0]["channels"]["jaw"]["position"] = [
         [0.2, "0.30 + 0.08*sin(2*pi*1.5*t)"],
         [0.0, 0.3],
     ]
+
+    with pytest.raises(ValidationError):
+        VocalMotorControl.model_validate(payload)
+
+
+def test_vocal_motor_accepts_overlapping_chunks_for_different_speakers():
+    payload = copy.deepcopy(_load_fixture("vocal_motor_control_example.json"))
+    payload["speakers"]["S2"] = {"id": "S2", "name": "Child"}
+    overlapping_chunk = copy.deepcopy(payload["chunks"][0])
+    overlapping_chunk["id"] = "vm2"
+    overlapping_chunk["speaker"] = "S2"
+    overlapping_chunk["start"] = 0.2
+    payload["chunks"].append(overlapping_chunk)
+
+    control = VocalMotorControl.model_validate(payload)
+
+    assert len(control.chunks) == 2
+
+
+def test_vocal_motor_rejects_overlapping_chunks_for_same_speaker():
+    payload = copy.deepcopy(_load_fixture("vocal_motor_control_example.json"))
+    overlapping_chunk = copy.deepcopy(payload["chunks"][0])
+    overlapping_chunk["id"] = "vm2"
+    overlapping_chunk["speaker"] = "S1"
+    overlapping_chunk["start"] = 0.2
+    payload["chunks"].append(overlapping_chunk)
 
     with pytest.raises(ValidationError):
         VocalMotorControl.model_validate(payload)
@@ -94,6 +145,7 @@ def test_vocal_motor_accepts_external_speaker_reference():
         "type": "external_file",
         "path": "tests/fixtures/shared_speakers.json",
     }
+    payload["chunks"][0]["speaker"] = "S9"
 
     control = VocalMotorControl.model_validate(payload)
 

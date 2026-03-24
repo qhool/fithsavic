@@ -33,54 +33,62 @@
       "name": "Adult"
     }
   },
-  "channels": {
-    "respiration": {
-      "air_sac_pressure_drive": 0.55,
-      "expiratory_drive": 0.7,
-      "inspiratory_brake": 0.0
-    },
-    "syrinx_left": {
-      "labial_tension": "base_tension + 0.04*osc(t, vibrato_hz)",
-      "medial_adduction": 0.78,
-      "lateral_abduction": 0.15
-    },
-    "syrinx_right": {
-      "labial_tension": 0.74,
-      "medial_adduction": 0.81,
-      "lateral_abduction": 0.14
-    },
-    "upper_tract": {
-      "laryngeal_aperture": 0.55
-    },
-    "tongue": {
-      "protraction": 0.4,
-      "retraction": 0.1,
-      "elevation": 0.35,
-      "depression": 0.12,
-      "arching": 0.28,
-      "tip_constriction": 0.18
-    },
-    "jaw": {
-      "position": [
-        [
-          0.0,
-          0.3
-        ],
-        [
-          0.2,
-          "0.30 + jaw_wobble*sin(2*pi*1.5*t)"
-        ]
-      ],
-      "clacks": [
-        {
-          "t": 0.12,
-          "closure_drive": 0.95
+  "chunks": [
+    {
+      "id": "vm1",
+      "speaker": "S1",
+      "start": 0.0,
+      "duration": 0.7,
+      "channels": {
+        "respiration": {
+          "air_sac_pressure_drive": 0.55,
+          "expiratory_drive": 0.7,
+          "inspiratory_brake": 0.0
         },
-        {
-          "t": 0.48,
-          "closure_drive": 0.45
+        "syrinx_left": {
+          "labial_tension": "base_tension + 0.04*osc(t, vibrato_hz)",
+          "medial_adduction": 0.78,
+          "lateral_abduction": 0.15
+        },
+        "syrinx_right": {
+          "labial_tension": 0.74,
+          "medial_adduction": 0.81,
+          "lateral_abduction": 0.14
+        },
+        "upper_tract": {
+          "laryngeal_aperture": 0.55
+        },
+        "tongue": {
+          "protraction": 0.4,
+          "retraction": 0.1,
+          "elevation": 0.35,
+          "depression": 0.12,
+          "arching": 0.28,
+          "tip_constriction": 0.18
+        },
+        "jaw": {
+          "position": [
+            [
+              0.0,
+              0.3
+            ],
+            [
+              0.2,
+              "0.30 + jaw_wobble*sin(2*pi*1.5*t)"
+            ]
+          ],
+          "clacks": [
+            {
+              "t": 0.12,
+              "closure_drive": 0.95
+            },
+            {
+              "t": 0.48,
+              "closure_drive": 0.45
+            }
+          ]
         }
-      ]
+      }
     }
-  }
+  ]
 }

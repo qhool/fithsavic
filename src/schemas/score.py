@@ -381,6 +381,20 @@ class FitherScoreV2(BaseModel):
     speakers: SpeakerDefinitions
     chunks: list[Chunk]
 
+    @staticmethod
+    def _validate_non_overlapping_speaker_chunks(chunks: list[Chunk]) -> None:
+        chunks_by_speaker: dict[str, list[Chunk]] = {}
+        for chunk in chunks:
+            chunks_by_speaker.setdefault(chunk.speaker, []).append(chunk)
+
+        for speaker, speaker_chunks in chunks_by_speaker.items():
+            ordered = sorted(speaker_chunks, key=lambda chunk: chunk.start)
+            for previous, current in zip(ordered, ordered[1:]):
+                if current.start < previous.start + previous.duration:
+                    raise ValueError(
+                        f"chunks '{previous.id}' and '{current.id}' overlap for speaker '{speaker}'"
+                    )
+
     @model_validator(mode="after")
     def validate_refs(self) -> "FitherScoreV2":
         defined_speakers = inline_speakers(self.speakers)
@@ -392,6 +406,8 @@ class FitherScoreV2(BaseModel):
         starts = [c.start for c in self.chunks]
         if starts != sorted(starts):
             raise ValueError("chunks must be ordered by start")
+
+        self._validate_non_overlapping_speaker_chunks(self.chunks)
 
         if defined_speakers is not None:
             valid_speakers = set(defined_speakers.keys())
