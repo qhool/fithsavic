@@ -58,6 +58,7 @@ def test_vocal_motor_fixture_validates_and_roundtrips():
     decoded = VocalMotorControl.model_validate_json(control.model_dump_json())
 
     assert decoded == control
+    assert decoded.speakers == control.speakers
     assert decoded.expression_context.functions["osc"].args == ["t", "freq"]
     assert decoded.channels.jaw.clacks[0].closure_drive == pytest.approx(0.95)
     assert decoded.model_dump(mode="json")["format"] == payload["format"]
@@ -72,3 +73,28 @@ def test_vocal_motor_rejects_unsorted_piecewise_signal():
 
     with pytest.raises(ValidationError):
         VocalMotorControl.model_validate(payload)
+
+
+def test_score_v2_accepts_external_speaker_reference():
+    payload = copy.deepcopy(_load_fixture("fither_score_v2_example.json"))
+    payload["speakers"] = {
+        "type": "external_file",
+        "path": "tests/fixtures/shared_speakers.json",
+    }
+    payload["chunks"][0]["speaker"] = "S9"
+
+    score = FitherScoreV2.model_validate(payload)
+
+    assert score.speakers.path == "tests/fixtures/shared_speakers.json"
+
+
+def test_vocal_motor_accepts_external_speaker_reference():
+    payload = copy.deepcopy(_load_fixture("vocal_motor_control_example.json"))
+    payload["speakers"] = {
+        "type": "external_file",
+        "path": "tests/fixtures/shared_speakers.json",
+    }
+
+    control = VocalMotorControl.model_validate(payload)
+
+    assert control.speakers.path == "tests/fixtures/shared_speakers.json"

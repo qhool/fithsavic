@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.schemas.common import ExpressionContext, Signal
+from src.schemas.speaker import Speaker, SpeakerDefinitions, inline_speakers
 
 
 class ExpressionChannel(str, Enum):
@@ -363,17 +364,6 @@ class Chunk(BaseModel):
         return self
 
 
-class Speaker(BaseModel):
-    """
-    Speaker metadata only.
-    No MIDI, Hz, or physical-model parameters.
-    """
-    model_config = ConfigDict(extra="forbid")
-
-    id: str
-    name: str | None = None
-
-
 class ScoreGlobal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -388,25 +378,27 @@ class FitherScoreV2(BaseModel):
     format: Literal["fither-score-v2"] = "fither-score-v2"
     global_: ScoreGlobal = Field(validation_alias="global", serialization_alias="global")
     expression_context: ExpressionContext = Field(default_factory=ExpressionContext)
-    speakers: dict[str, Speaker]
+    speakers: SpeakerDefinitions
     chunks: list[Chunk]
 
     @model_validator(mode="after")
     def validate_refs(self) -> "FitherScoreV2":
-        for key, speaker in self.speakers.items():
-            if key != speaker.id:
-                raise ValueError(f"speaker key '{key}' must match speaker.id")
-
-        valid_speakers = set(self.speakers.keys())
+        defined_speakers = inline_speakers(self.speakers)
+        if defined_speakers is not None:
+            for key, speaker in defined_speakers.items():
+                if key != speaker.id:
+                    raise ValueError(f"speaker key '{key}' must match speaker.id")
 
         starts = [c.start for c in self.chunks]
         if starts != sorted(starts):
             raise ValueError("chunks must be ordered by start")
 
-        for chunk in self.chunks:
-            if chunk.speaker not in valid_speakers:
-                raise ValueError(
-                    f"unknown speaker '{chunk.speaker}' in chunk '{chunk.id}'"
-                )
+        if defined_speakers is not None:
+            valid_speakers = set(defined_speakers.keys())
+            for chunk in self.chunks:
+                if chunk.speaker not in valid_speakers:
+                    raise ValueError(
+                        f"unknown speaker '{chunk.speaker}' in chunk '{chunk.id}'"
+                    )
 
         return self

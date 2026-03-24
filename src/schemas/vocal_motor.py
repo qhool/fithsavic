@@ -5,6 +5,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.schemas.common import ExpressionContext, Signal
+from src.schemas.speaker import SpeakerDefinitions, inline_speakers
 
 
 class Respiration(BaseModel):
@@ -89,10 +90,16 @@ class VocalMotorControl(BaseModel):
     format: str = "fither-vocal-motor-control-v1"
     meta: Meta
     expression_context: ExpressionContext = Field(default_factory=ExpressionContext)
+    speakers: SpeakerDefinitions | None = None
     channels: Channels
 
     @model_validator(mode="after")
     def validate_format(self) -> "VocalMotorControl":
         if self.format != "fither-vocal-motor-control-v1":
             raise ValueError("format must be 'fither-vocal-motor-control-v1'")
+        defined_speakers = inline_speakers(self.speakers)
+        if defined_speakers is not None:
+            for key, speaker in defined_speakers.items():
+                if key != speaker.id:
+                    raise ValueError(f"speaker key '{key}' must match speaker.id")
         return self

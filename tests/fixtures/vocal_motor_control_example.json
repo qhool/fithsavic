@@ -27,6 +27,12 @@
       }
     }
   },
+  "speakers": {
+    "S1": {
+      "id": "S1",
+      "name": "Adult"
+    }
+  },
   "channels": {
     "respiration": {
       "air_sac_pressure_drive": 0.55,
