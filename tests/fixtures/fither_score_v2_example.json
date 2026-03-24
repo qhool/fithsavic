@@ -46,6 +46,9 @@
     "variables": {
       "energy": 0.75
     },
+    "signals": {
+      "color_base": 0.4
+    },
     "functions": {
       "linear_segment": {
         "args": [
@@ -165,7 +168,7 @@
         },
         {
           "channel": "color",
-          "signal": "0.40 + color_slope*t"
+          "signal": "color_base + color_slope*t"
         }
       ],
       "subtitles": [

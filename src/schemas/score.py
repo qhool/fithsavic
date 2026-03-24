@@ -344,7 +344,11 @@ class Chunk(BaseModel):
                 raise ValueError("clack extends beyond chunk duration")
 
         for ec in self.expression:
-            if isinstance(ec.signal, list) and ec.signal[-1][0] > self.duration:
+            if (
+                ec.signal.is_piecewise
+                and ec.signal.last_segment_start is not None
+                and ec.signal.last_segment_start > self.duration
+            ):
                 raise ValueError(
                     f"expression signal '{ec.channel}' extends beyond chunk duration"
                 )

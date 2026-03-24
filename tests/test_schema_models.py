@@ -31,8 +31,9 @@ def test_score_v2_fixture_validates_and_roundtrips():
     assert decoded.speakers == score.speakers
     assert decoded.chunks == score.chunks
     assert decoded.model_dump(mode="json", by_alias=True)["format"] == payload["format"]
-    assert decoded.chunks[0].expression[0].signal[1][0] == pytest.approx(0.05)
+    assert decoded.chunks[0].expression[0].signal.segments[1].start == pytest.approx(0.05)
     assert decoded.expression_context.constants["brightness_slope"] == pytest.approx(0.225)
+    assert decoded.expression_context.signals["color_base"].evaluate(decoded.expression_context, t=0.0) == pytest.approx(0.4)
 
 
 def test_score_v2_rejects_unknown_speaker():
@@ -84,7 +85,9 @@ def test_vocal_motor_fixture_validates_and_roundtrips():
 
     assert decoded == control
     assert decoded.speakers == control.speakers
+    assert decoded.expression_context == control.expression_context
     assert decoded.expression_context.functions["osc"].args == ["t", "freq"]
+    assert decoded.expression_context.signals["jaw_modulator"].evaluate(decoded.expression_context, t=0.0) == pytest.approx(0.0)
     assert decoded.chunks[0].channels.jaw.clacks[0].closure_drive == pytest.approx(0.95)
     assert decoded.model_dump(mode="json")["format"] == payload["format"]
 

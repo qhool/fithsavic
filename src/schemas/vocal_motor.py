@@ -77,7 +77,11 @@ class VocalMotorChunk(BaseModel):
 
     @staticmethod
     def _check_signal_span(name: str, signal: Signal, duration: float) -> None:
-        if isinstance(signal, list) and signal[-1][0] > duration:
+        if (
+            signal.is_piecewise
+            and signal.last_segment_start is not None
+            and signal.last_segment_start > duration
+        ):
             raise ValueError(f"channel signal '{name}' extends beyond chunk duration")
 
     @model_validator(mode="after")

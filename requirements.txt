@@ -2,5 +2,6 @@
 lxml
 mido
 pydantic>=2,<3
+sympy
 pyyaml
 svgwrite
