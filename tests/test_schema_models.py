@@ -34,6 +34,7 @@ def test_score_v2_fixture_validates_and_roundtrips():
     assert decoded.chunks[0].expression[0].signal.segments[1].start == pytest.approx(0.05)
     assert decoded.expression_context.constants["brightness_slope"] == pytest.approx(0.225)
     assert decoded.expression_context.signals["color_base"].evaluate(decoded.expression_context, t=0.0) == pytest.approx(0.4)
+    assert decoded.speakers["S1"].characteristic_tune.anchor_points[-1].upper_midi == 67
 
 
 def test_score_v2_rejects_unknown_speaker():

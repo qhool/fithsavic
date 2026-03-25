@@ -3,103 +3,67 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 
-from src.score_format import FitherScore, Syllable, Word
-
-
-def _sec_per_tick(score: FitherScore) -> float:
-    return 60.0 / (score.global_params.tempo_bpm * score.global_params.ticks_per_beat)
+from src.schemas.score import ExplicitSubtitleGroup, FitherScoreV2
 
 
 def _line(start_s: float, end_s: float, label: str) -> str:
     return f"{start_s:.6f}\t{end_s:.6f}\t{label}"
 
 
+def _romanization_group(chunk) -> ExplicitSubtitleGroup | None:
+    for subtitle in chunk.subtitles:
+        for block in subtitle.blocks:
+            if isinstance(block, ExplicitSubtitleGroup) and block.name == "romanization":
+                return block
+    return None
+
+
 def labels_from_score(
-    score: FitherScore,
+    score: FitherScoreV2,
     *,
     include_words: bool = True,
     include_syllables: bool = False,
     speaker_id: Optional[str] = None,
 ) -> str:
-    spt = _sec_per_tick(score)
+    del include_syllables
     lines: List[str] = []
 
-    for utterance in score.utterances:
-        if speaker_id is not None and utterance.speaker != speaker_id:
-            continue
-        utt_start = utterance.start_tick
-        utt_end = utterance.start_tick + utterance.duration_ticks
-        lines.append(
-            _line(
-                utt_start * spt,
-                utt_end * spt,
-                f"{utterance.speaker} {utterance.id} {utterance.mood}",
-            )
-        )
-
-        if not include_words and not include_syllables:
+    for chunk in score.chunks:
+        if speaker_id is not None and chunk.speaker != speaker_id:
             continue
 
-        total_syllable_ticks = sum(
-            syllable.duration_ticks for word in utterance.words for syllable in word.syllables
-        )
-        gap_count = max(len(utterance.words) - 1, 0)
-        inferred_word_gap = 0
-        if gap_count > 0:
-            inferred_word_gap = max(0, (utterance.duration_ticks - total_syllable_ticks) // gap_count)
+        chunk_start = chunk.start
+        chunk_end = chunk.start + chunk.duration
+        lines.append(_line(chunk_start, chunk_end, f"{chunk.speaker} {chunk.id}"))
 
-        cursor = utterance.start_tick
-        for word_index, word in enumerate(utterance.words):
-            word_start = cursor
-            word_duration = sum(s.duration_ticks for s in word.syllables)
-            word_end = word_start + word_duration
+        if not include_words:
+            continue
 
-            if include_words:
+        group = _romanization_group(chunk)
+        if group is None:
+            continue
+
+        for line_index, line in enumerate(group.lines):
+            for word_index, span in enumerate(line.token_spans):
+                start = chunk.start + line.time_indices[word_index]
+                if word_index + 1 < len(line.time_indices):
+                    end = chunk.start + line.time_indices[word_index + 1]
+                else:
+                    end = chunk_end
+                token = line.text[span.start:span.end]
                 lines.append(
                     _line(
-                        word_start * spt,
-                        word_end * spt,
-                        f"{utterance.speaker} {utterance.id} w{word_index + 1} {word.romanized}",
+                        start,
+                        max(start, end),
+                        f"{chunk.speaker} {chunk.id} w{word_index + 1} {token}",
                     )
                 )
-
-            if include_syllables:
-                syll_cursor = word_start
-                for syll_index, syllable in enumerate(word.syllables):
-                    syll_end = syll_cursor + syllable.duration_ticks
-                    lines.append(
-                        _line(
-                            syll_cursor * spt,
-                            syll_end * spt,
-                            _syllable_label(
-                                utterance.speaker,
-                                utterance.id,
-                                word_index + 1,
-                                syll_index + 1,
-                                syllable,
-                            ),
-                        )
-                    )
-                    syll_cursor = syll_end
-
-            cursor = word_end
-            if word_index < len(utterance.words) - 1:
-                cursor += inferred_word_gap
 
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def _syllable_label(
-    speaker: str, utterance_id: str, word_idx: int, syll_idx: int, syllable: Syllable
-) -> str:
-    return (
-        f"{speaker} {utterance_id} w{word_idx}s{syll_idx} "
-        f"onset={syllable.onset.value} contour={syllable.contour.value} width={int(syllable.width)}"
-    )
-
-
 def write_audacity_labels(
-    score: FitherScore,
+    score: FitherScoreV2,
     path: str | Path,
     *,
     include_words: bool = True,

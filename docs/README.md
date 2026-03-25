@@ -28,6 +28,10 @@ Primitive semantics, root inventories, and dictionary-style lexical references.
 
 ## Top-level working notes
 
+### [`Audio-Rendering-Plan.md`](./Audio-Rendering-Plan.md)
+
+Multi-phase plan for the new score-to-vocal-motor and vocal-motor-to-acoustic rendering pipeline.
+
 ### [`changes.md`](./changes.md)
 
 Patch notes and pending documentation changes to be applied across the structured docs.

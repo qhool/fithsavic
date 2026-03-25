@@ -377,7 +377,7 @@ class ScoreGlobal(BaseModel):
 
 
 class FitherScoreV2(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     format: Literal["fither-score-v2"] = "fither-score-v2"
     global_: ScoreGlobal = Field(validation_alias="global", serialization_alias="global")
@@ -422,3 +422,6 @@ class FitherScoreV2(BaseModel):
                     )
 
         return self
+
+    def to_json(self, *, indent: int | None = None) -> str:
+        return self.model_dump_json(indent=indent, by_alias=True)

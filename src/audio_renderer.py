@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import math
 import subprocess
+import time
+import wave
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 import mido
-import math
 
-from src.score_format import FitherScore, OnsetType, Syllable, SyllableContour, WidthClass, width_class_ratio
+from src.schemas.score import EqualScale, FitherScoreV2, NoteEvent, RatioScale
+from src.schemas.speaker import Speaker, inline_speakers
+
+MIDI_TICKS_PER_SECOND = 1000
 
 
 @dataclass
@@ -22,129 +28,17 @@ def _tempo_bpm_to_microseconds(tempo_bpm: float) -> int:
     return int(60_000_000 / tempo_bpm)
 
 
-def _interpolate_upper_midi(utterance, rel_pos: float) -> int:
-    points = utterance.tune.anchor_points
-    if not points:
-        return 84
-    if rel_pos <= points[0].pos:
-        return points[0].upper_midi
-    if rel_pos >= points[-1].pos:
-        return points[-1].upper_midi
-
-    for left, right in zip(points, points[1:]):
-        if left.pos <= rel_pos <= right.pos:
-            span = max(right.pos - left.pos, 1e-6)
-            t = (rel_pos - left.pos) / span
-            midi = left.upper_midi + (right.upper_midi - left.upper_midi) * t
-            return int(round(midi))
-    return points[-1].upper_midi
-
-
-def _interpolate_upper_midi_float(utterance, rel_pos: float) -> float:
-    points = utterance.tune.anchor_points
-    if not points:
-        return 84.0
-    if rel_pos <= points[0].pos:
-        return float(points[0].upper_midi)
-    if rel_pos >= points[-1].pos:
-        return float(points[-1].upper_midi)
-
-    for left, right in zip(points, points[1:]):
-        if left.pos <= rel_pos <= right.pos:
-            span = max(right.pos - left.pos, 1e-6)
-            t = (rel_pos - left.pos) / span
-            return left.upper_midi + (right.upper_midi - left.upper_midi) * t
-    return float(points[-1].upper_midi)
-
-
-def _ratio_to_semitones(width: WidthClass) -> int:
-    hi, lo = width_class_ratio(width)
-    ratio = hi / lo
-    semitones = 12.0 * math.log2(ratio)
-    return int(round(semitones))
-
-
-def _schedule_note(
-    events: List[Tuple[int, mido.Message]],
-    channel: int,
-    note: int,
-    velocity: int,
-    start_tick: int,
-    duration_ticks: int,
-) -> None:
-    start_tick = max(0, int(start_tick))
-    end_tick = max(start_tick + 1, int(start_tick + duration_ticks))
-    events.append((start_tick, mido.Message("note_on", channel=channel, note=note, velocity=velocity, time=0)))
-    events.append((end_tick, mido.Message("note_off", channel=channel, note=note, velocity=0, time=0)))
-
-
-def _schedule_clack(events: List[Tuple[int, mido.Message]], note: int, tick: int, velocity: int = 96) -> None:
-    # MIDI channel 10 (index 9) is percussion by convention.
-    _schedule_note(events, channel=9, note=note, velocity=velocity, start_tick=tick, duration_ticks=32)
-
-
-def _pitchwheel_from_semitone_offset(semitone_offset: float, bend_range_semitones: int) -> int:
-    if bend_range_semitones <= 0:
-        return 0
-    value = int(round((semitone_offset / bend_range_semitones) * 8192))
-    return max(-8192, min(8191, value))
-
-
-def _schedule_pitch_bend_ramp(
-    events: List[Tuple[int, mido.Message]],
-    channel: int,
-    start_tick: int,
-    duration_ticks: int,
-    start_pitchwheel: int,
-    end_pitchwheel: int,
-    steps: int = 5,
-) -> None:
-    duration_ticks = max(1, int(duration_ticks))
-    steps = max(1, int(steps))
-    for step in range(steps + 1):
-        t = step / steps
-        tick = start_tick + int(round(duration_ticks * t))
-        pitch = int(round(start_pitchwheel + (end_pitchwheel - start_pitchwheel) * t))
-        events.append((tick, mido.Message("pitchwheel", channel=channel, pitch=pitch, time=0)))
-
-
-def _add_pitch_bend_range_setup(
-    track: mido.MidiTrack,
-    channel: int,
-    semitones: int,
-) -> None:
-    # RPN 0,0 (pitch bend range), data entry MSB=semitones, LSB=0 cents.
-    track.append(mido.Message("control_change", channel=channel, control=101, value=0, time=0))
-    track.append(mido.Message("control_change", channel=channel, control=100, value=0, time=0))
-    track.append(mido.Message("control_change", channel=channel, control=6, value=max(0, min(24, semitones)), time=0))
-    track.append(mido.Message("control_change", channel=channel, control=38, value=0, time=0))
-    # Deselect RPN.
-    track.append(mido.Message("control_change", channel=channel, control=101, value=127, time=0))
-    track.append(mido.Message("control_change", channel=channel, control=100, value=127, time=0))
-
-
-def _gm_program_for_instrument(name: str) -> int:
-    # GM program numbers are 0-based in MIDI messages.
-    mapping = {
-        "piccolo": 72,
-        "flute": 73,
-        "alto flute": 73,
-        "oboe": 68,
-        "clarinet": 71,
-    }
-    return mapping.get(name.lower().strip(), 73)
-
-
 def _contour_end_interval(
-    contour: SyllableContour,
+    contour,
     current_interval: int,
     previous_interval: int | None,
     next_interval: int | None,
 ) -> int:
-    if contour == SyllableContour.PARALLEL:
+    contour_value = getattr(contour, "value", contour)
+    if contour_value == "parallel":
         return current_interval
 
-    if contour == SyllableContour.CONVERGING:
+    if contour_value == "converging":
         neighbor = next_interval if next_interval is not None else previous_interval
         if neighbor is None:
             return max(1, current_interval - max(1, current_interval // 2))
@@ -152,7 +46,6 @@ def _contour_end_interval(
         step = max(1, math.ceil(abs(diff) / 2))
         return max(1, current_interval + (_sign(diff) * step))
 
-    # DIVERGING: move away from adjacent interval by at least half the distance.
     neighbor = previous_interval if previous_interval is not None else next_interval
     if neighbor is None:
         return current_interval + max(1, current_interval // 2)
@@ -170,6 +63,42 @@ def _sign(value: int) -> int:
     return 0
 
 
+def _pitchwheel_from_semitone_offset(semitone_offset: float, bend_range_semitones: int) -> int:
+    if bend_range_semitones <= 0:
+        return 0
+    value = int(round((semitone_offset / bend_range_semitones) * 8192))
+    return max(-8192, min(8191, value))
+
+
+def _schedule_note(
+    events: List[Tuple[int, mido.Message]],
+    channel: int,
+    note: int,
+    velocity: int,
+    start_tick: int,
+    duration_ticks: int,
+    *,
+    pitch_bend: int = 0,
+) -> None:
+    start_tick = max(0, int(start_tick))
+    end_tick = max(start_tick + 1, int(start_tick + duration_ticks))
+    if pitch_bend:
+        events.append((start_tick, mido.Message("pitchwheel", channel=channel, pitch=pitch_bend, time=0)))
+    events.append((start_tick, mido.Message("note_on", channel=channel, note=note, velocity=velocity, time=0)))
+    events.append((end_tick, mido.Message("note_off", channel=channel, note=note, velocity=0, time=0)))
+    if pitch_bend:
+        events.append((end_tick, mido.Message("pitchwheel", channel=channel, pitch=0, time=0)))
+
+
+def _schedule_clack(
+    events: List[Tuple[int, mido.Message]],
+    note: int,
+    tick: int,
+    velocity: int = 96,
+) -> None:
+    _schedule_note(events, channel=9, note=note, velocity=velocity, start_tick=tick, duration_ticks=32)
+
+
 def _event_priority(msg: mido.Message) -> int:
     if msg.type == "note_off":
         return 0
@@ -178,14 +107,6 @@ def _event_priority(msg: mido.Message) -> int:
     if msg.type == "note_on":
         return 2
     return 3
-
-
-def _speaker_whistle_channel(channel_1_based: int) -> int:
-    channel = max(0, min(15, channel_1_based - 1))
-    if channel == 9:
-        # Keep channel 10 reserved for percussion.
-        channel = 10
-    return channel
 
 
 def _append_sorted_events(track: mido.MidiTrack, events: List[Tuple[int, mido.Message]]) -> None:
@@ -197,239 +118,208 @@ def _append_sorted_events(track: mido.MidiTrack, events: List[Tuple[int, mido.Me
         last_tick = abs_tick
 
 
-def _collect_speaker_stem_events(
-    score: FitherScore, pitch_bend_range: int
-) -> Tuple[
-    Dict[str, List[Tuple[int, mido.Message]]],
-    Dict[str, List[Tuple[int, mido.Message]]],
-    Dict[str, List[Tuple[int, mido.Message]]],
+def _add_pitch_bend_range_setup(track: mido.MidiTrack, channel: int, semitones: int) -> None:
+    track.append(mido.Message("control_change", channel=channel, control=101, value=0, time=0))
+    track.append(mido.Message("control_change", channel=channel, control=100, value=0, time=0))
+    track.append(mido.Message("control_change", channel=channel, control=6, value=max(0, min(24, semitones)), time=0))
+    track.append(mido.Message("control_change", channel=channel, control=38, value=0, time=0))
+    track.append(mido.Message("control_change", channel=channel, control=101, value=127, time=0))
+    track.append(mido.Message("control_change", channel=channel, control=100, value=127, time=0))
+
+
+def _gm_program_for_instrument(name: str | None) -> int:
+    mapping = {
+        "piccolo": 72,
+        "flute": 73,
+        "alto flute": 73,
+        "oboe": 68,
+        "clarinet": 71,
+    }
+    if not name:
+        return 73
+    return mapping.get(name.lower().strip(), 73)
+
+
+def _speaker_upper_channel(channel_1_based: int | None) -> int:
+    channel = max(0, min(15, (channel_1_based or 1) - 1))
+    if channel == 9:
+        channel = 10
+    return channel
+
+
+def _speaker_lower_channel(channel_1_based: int | None) -> int:
+    channel = _speaker_upper_channel(channel_1_based) + 1
+    if channel == 9:
+        channel += 1
+    return max(0, min(15, channel))
+
+
+def _inline_speakers_or_raise(score: FitherScoreV2) -> dict[str, Speaker]:
+    speakers = inline_speakers(score.speakers)
+    if speakers is None:
+        raise ValueError("rendering requires inline speaker metadata; external speaker references are not resolved here")
+    return speakers
+
+
+def _score_tempo_bpm(score: FitherScoreV2) -> float:
+    del score
+    return 60.0
+
+
+def _score_ticks_per_beat(score: FitherScoreV2) -> int:
+    del score
+    return MIDI_TICKS_PER_SECOND
+
+
+def _seconds_to_midi_ticks(score: FitherScoreV2, seconds: float) -> int:
+    del score
+    return int(round(seconds * MIDI_TICKS_PER_SECOND))
+
+
+def _scale_period_semitones(scale: EqualScale | RatioScale) -> float:
+    return 12.0 * math.log2(scale.period_ratio)
+
+
+def _relative_pitch_to_midi_float(score: FitherScoreV2, speaker: Speaker, pitch) -> float:
+    scale = score.global_.scale
+    base_register = speaker.base_register_midi or 72
+    if isinstance(scale, EqualScale):
+        period = _scale_period_semitones(scale)
+        offset = (pitch.degree * period / scale.divisions) + (pitch.octave * period) + pitch.alter
+        return base_register + offset
+
+    step_count = len(scale.steps)
+    octave_adjust, step_index = divmod(pitch.degree, step_count)
+    step = scale.steps[step_index]
+    step_ratio = step.ratio_num / step.ratio_den
+    offset = 12.0 * math.log2(step_ratio)
+    offset += (pitch.octave + octave_adjust) * _scale_period_semitones(scale)
+    offset += pitch.alter
+    return base_register + offset
+
+
+def _note_to_midi(score: FitherScoreV2, speaker: Speaker, note: NoteEvent, bend_range: int) -> tuple[int, int]:
+    midi_float = _relative_pitch_to_midi_float(score, speaker, note.pitch)
+    midi_note = max(0, min(127, int(round(midi_float))))
+    bend = _pitchwheel_from_semitone_offset(midi_float - midi_note, bend_range)
+    return midi_note, bend
+
+
+def _collect_speaker_events(
+    score: FitherScoreV2,
+    bend_range: int,
+) -> tuple[
+    dict[str, List[Tuple[int, mido.Message]]],
+    dict[str, List[Tuple[int, mido.Message]]],
+    dict[str, List[Tuple[int, mido.Message]]],
 ]:
-    high_events: Dict[str, List[Tuple[int, mido.Message]]] = {
-        speaker_id: [] for speaker_id in score.speakers.keys()
-    }
-    low_events: Dict[str, List[Tuple[int, mido.Message]]] = {
-        speaker_id: [] for speaker_id in score.speakers.keys()
-    }
-    clack_events: Dict[str, List[Tuple[int, mido.Message]]] = {
-        speaker_id: [] for speaker_id in score.speakers.keys()
-    }
+    speakers = _inline_speakers_or_raise(score)
+    high_events = {speaker_id: [] for speaker_id in speakers}
+    low_events = {speaker_id: [] for speaker_id in speakers}
+    clack_events = {speaker_id: [] for speaker_id in speakers}
 
-    for utterance in score.utterances:
-        speaker = score.speakers[utterance.speaker]
-        channel = _speaker_whistle_channel(speaker.channel)
-        total_syllable_ticks = sum(
-            syllable.duration_ticks for word in utterance.words for syllable in word.syllables
-        )
-        gap_count = max(len(utterance.words) - 1, 0)
-        inferred_word_gap = 0
-        if gap_count > 0:
-            inferred_word_gap = max(0, (utterance.duration_ticks - total_syllable_ticks) // gap_count)
+    for chunk in score.chunks:
+        speaker = speakers[chunk.speaker]
+        upper_channel = _speaker_upper_channel(speaker.channel)
+        lower_channel = _speaker_lower_channel(speaker.channel)
+        chunk_start_ticks = _seconds_to_midi_ticks(score, chunk.start)
 
-        syllable_stream: List[Tuple[int, Syllable]] = []
-        cursor = utterance.start_tick
-        for word_index, word in enumerate(utterance.words):
-            for syllable in word.syllables:
-                syllable_stream.append((cursor, syllable))
-                cursor += syllable.duration_ticks
-            if word_index < len(utterance.words) - 1:
-                cursor += inferred_word_gap
-
-        total_ticks = max(utterance.duration_ticks, 1)
-        interval_stream = [_ratio_to_semitones(syllable.width) for _, syllable in syllable_stream]
-
-        for i, (cursor, syllable) in enumerate(syllable_stream):
-            midpoint = cursor + max(1, syllable.duration_ticks) // 2
-            rel_pos = (midpoint - utterance.start_tick) / total_ticks
-            upper = _interpolate_upper_midi(utterance, rel_pos)
-            register_shift = speaker.base_register_midi - 79
-            upper = max(0, min(127, upper + register_shift))
-            interval = interval_stream[i]
-            previous_interval = interval_stream[i - 1] if i > 0 else None
-            next_interval = interval_stream[i + 1] if i < len(interval_stream) - 1 else None
-            end_interval = _contour_end_interval(
-                syllable.contour, interval, previous_interval, next_interval
-            )
-            lower = max(0, upper - interval)
-            lower_end = max(0, upper - end_interval)
-
-            whistle_start = cursor + syllable.whistle_offset_ticks
-            duration = max(1, syllable.duration_ticks - syllable.whistle_offset_ticks)
-
-            rel_start = (whistle_start - utterance.start_tick) / total_ticks
-            rel_end = ((whistle_start + duration) - utterance.start_tick) / total_ticks
-            upper_start_f = _interpolate_upper_midi_float(utterance, rel_start) + register_shift
-            upper_end_f = _interpolate_upper_midi_float(utterance, rel_end) + register_shift
-
-            _schedule_note(high_events[utterance.speaker], channel, upper, 84, whistle_start, duration)
-
-            if syllable.contour == SyllableContour.PARALLEL:
-                _schedule_note(low_events[utterance.speaker], channel, lower, 76, whistle_start, duration)
-            else:
-                first = max(1, duration // 2)
-                second = max(1, duration - first)
-                _schedule_note(low_events[utterance.speaker], channel, lower, 74, whistle_start, first)
-                _schedule_note(
-                    low_events[utterance.speaker],
-                    channel,
-                    lower_end,
-                    74,
-                    whistle_start + first,
-                    second,
-                )
-
-            upper_note = upper
-            start_bend = _pitchwheel_from_semitone_offset(
-                upper_start_f - upper_note, pitch_bend_range
-            )
-            end_bend = _pitchwheel_from_semitone_offset(
-                upper_end_f - upper_note, pitch_bend_range
-            )
-            _schedule_pitch_bend_ramp(
-                high_events[utterance.speaker],
-                channel=channel,
-                start_tick=whistle_start,
-                duration_ticks=duration,
-                start_pitchwheel=start_bend,
-                end_pitchwheel=end_bend,
-                steps=6,
+        for note in chunk.upper_notes:
+            midi_note, bend = _note_to_midi(score, speaker, note, bend_range)
+            _schedule_note(
+                high_events[chunk.speaker],
+                upper_channel,
+                midi_note,
+                84,
+                chunk_start_ticks + _seconds_to_midi_ticks(score, note.start),
+                _seconds_to_midi_ticks(score, note.duration),
+                pitch_bend=bend,
             )
 
-            if syllable.onset != OnsetType.NONE:
-                if syllable.onset == OnsetType.SOFT:
-                    clack_note = speaker.clack_timbre.soft_midi or 77
-                else:
-                    clack_note = speaker.clack_timbre.hard_midi or 76
-                _schedule_clack(
-                    clack_events[utterance.speaker],
-                    note=clack_note,
-                    tick=cursor + syllable.clack_offset_ticks,
-                )
+        for note in chunk.lower_notes:
+            midi_note, bend = _note_to_midi(score, speaker, note, bend_range)
+            _schedule_note(
+                low_events[chunk.speaker],
+                lower_channel,
+                midi_note,
+                76,
+                chunk_start_ticks + _seconds_to_midi_ticks(score, note.start),
+                _seconds_to_midi_ticks(score, note.duration),
+                pitch_bend=bend,
+            )
+
+        for clack in chunk.clacks:
+            clack_note = 77 if clack.clack_type.value == "soft" else 76
+            if speaker.clack_timbre is not None:
+                if clack.clack_type.value == "soft" and speaker.clack_timbre.soft_midi is not None:
+                    clack_note = speaker.clack_timbre.soft_midi
+                elif clack.clack_type.value != "soft" and speaker.clack_timbre.hard_midi is not None:
+                    clack_note = speaker.clack_timbre.hard_midi
+            _schedule_clack(
+                clack_events[chunk.speaker],
+                note=clack_note,
+                tick=chunk_start_ticks + _seconds_to_midi_ticks(score, clack.start),
+            )
 
     return high_events, low_events, clack_events
 
 
-def write_score_to_midi(score: FitherScore, midi_path: str | Path) -> Path:
+def write_score_to_midi(score: FitherScoreV2, midi_path: str | Path) -> Path:
+    speakers = _inline_speakers_or_raise(score)
     midi_path = Path(midi_path)
     midi_path.parent.mkdir(parents=True, exist_ok=True)
 
-    mid = mido.MidiFile(ticks_per_beat=score.global_params.ticks_per_beat)
-
+    mid = mido.MidiFile(ticks_per_beat=_score_ticks_per_beat(score))
     tempo_track = mido.MidiTrack()
-    tempo_track.append(mido.MetaMessage("set_tempo", tempo=_tempo_bpm_to_microseconds(score.global_params.tempo_bpm), time=0))
+    tempo_track.append(
+        mido.MetaMessage(
+            "set_tempo",
+            tempo=_tempo_bpm_to_microseconds(_score_tempo_bpm(score)),
+            time=0,
+        )
+    )
     mid.tracks.append(tempo_track)
 
-    whistle_tracks: Dict[str, List[Tuple[int, mido.Message]]] = {speaker_id: [] for speaker_id in score.speakers.keys()}
-    clack_events: List[Tuple[int, mido.Message]] = []
-    pitch_bend_range = 12
+    bend_range = 12
+    high_events, low_events, clack_events = _collect_speaker_events(score, bend_range)
 
-    for utterance in score.utterances:
-        speaker = score.speakers[utterance.speaker]
-        channel = _speaker_whistle_channel(speaker.channel)
-        total_syllable_ticks = sum(
-            syllable.duration_ticks for word in utterance.words for syllable in word.syllables
-        )
-        gap_count = max(len(utterance.words) - 1, 0)
-        inferred_word_gap = 0
-        if gap_count > 0:
-            inferred_word_gap = max(0, (utterance.duration_ticks - total_syllable_ticks) // gap_count)
-
-        # Flatten syllables so contour shaping can reference adjacent intervals.
-        syllable_stream: List[Tuple[int, Syllable]] = []
-        cursor = utterance.start_tick
-        for word_index, word in enumerate(utterance.words):
-            for syllable in word.syllables:
-                syllable_stream.append((cursor, syllable))
-                cursor += syllable.duration_ticks
-            if word_index < len(utterance.words) - 1:
-                cursor += inferred_word_gap
-
-        total_ticks = max(utterance.duration_ticks, 1)
-        interval_stream = [_ratio_to_semitones(syllable.width) for _, syllable in syllable_stream]
-
-        for i, (cursor, syllable) in enumerate(syllable_stream):
-            midpoint = cursor + max(1, syllable.duration_ticks) // 2
-            rel_pos = (midpoint - utterance.start_tick) / total_ticks
-            upper = _interpolate_upper_midi(utterance, rel_pos)
-            register_shift = speaker.base_register_midi - 79
-            upper = max(0, min(127, upper + register_shift))
-            interval = interval_stream[i]
-            previous_interval = interval_stream[i - 1] if i > 0 else None
-            next_interval = interval_stream[i + 1] if i < len(interval_stream) - 1 else None
-            end_interval = _contour_end_interval(
-                syllable.contour, interval, previous_interval, next_interval
-            )
-            lower = max(0, upper - interval)
-            lower_end = max(0, upper - end_interval)
-
-            whistle_start = cursor + syllable.whistle_offset_ticks
-            duration = max(1, syllable.duration_ticks - syllable.whistle_offset_ticks)
-
-            rel_start = (whistle_start - utterance.start_tick) / total_ticks
-            rel_end = ((whistle_start + duration) - utterance.start_tick) / total_ticks
-            upper_start_f = _interpolate_upper_midi_float(utterance, rel_start) + register_shift
-            upper_end_f = _interpolate_upper_midi_float(utterance, rel_end) + register_shift
-
-            if syllable.contour == SyllableContour.PARALLEL:
-                _schedule_note(whistle_tracks[utterance.speaker], channel, upper, 84, whistle_start, duration)
-                _schedule_note(whistle_tracks[utterance.speaker], channel, lower, 76, whistle_start, duration)
-            else:
-                first = max(1, duration // 2)
-                second = max(1, duration - first)
-                _schedule_note(whistle_tracks[utterance.speaker], channel, upper, 84, whistle_start, duration)
-                _schedule_note(whistle_tracks[utterance.speaker], channel, lower, 74, whistle_start, first)
-                _schedule_note(
-                    whistle_tracks[utterance.speaker],
-                    channel,
-                    lower_end,
-                    74,
-                    whistle_start + first,
-                    second,
-                )
-
-            upper_note = upper
-            start_bend = _pitchwheel_from_semitone_offset(upper_start_f - upper_note, pitch_bend_range)
-            end_bend = _pitchwheel_from_semitone_offset(upper_end_f - upper_note, pitch_bend_range)
-            _schedule_pitch_bend_ramp(
-                whistle_tracks[utterance.speaker],
-                channel=channel,
-                start_tick=whistle_start,
-                duration_ticks=duration,
-                start_pitchwheel=start_bend,
-                end_pitchwheel=end_bend,
-                steps=6,
-            )
-
-            if syllable.onset != OnsetType.NONE:
-                if syllable.onset == OnsetType.SOFT:
-                    clack_note = speaker.clack_timbre.soft_midi or 77
-                else:
-                    clack_note = speaker.clack_timbre.hard_midi or 76
-                _schedule_clack(clack_events, note=clack_note, tick=cursor + syllable.clack_offset_ticks)
-
-    for speaker_id, events in whistle_tracks.items():
-        track = mido.MidiTrack()
-        track.append(mido.MetaMessage("track_name", name=f"{speaker_id}-whistle", time=0))
-        speaker = score.speakers[speaker_id]
-        channel = max(0, min(15, speaker.channel - 1))
-        if channel == 9:
-            channel = 10
-        track.append(
+    for speaker_id, speaker in speakers.items():
+        upper_track = mido.MidiTrack()
+        upper_track.append(mido.MetaMessage("track_name", name=f"{speaker_id}-upper", time=0))
+        upper_channel = _speaker_upper_channel(speaker.channel)
+        upper_track.append(
             mido.Message(
                 "program_change",
-                channel=channel,
+                channel=upper_channel,
                 program=_gm_program_for_instrument(speaker.instrument),
                 time=0,
             )
         )
-        _add_pitch_bend_range_setup(track, channel=channel, semitones=pitch_bend_range)
-        events.append((0, mido.Message("pitchwheel", channel=channel, pitch=0, time=0)))
-        _append_sorted_events(track, events)
-        track.append(mido.Message("pitchwheel", channel=channel, pitch=0, time=0))
-        mid.tracks.append(track)
+        _add_pitch_bend_range_setup(upper_track, upper_channel, bend_range)
+        _append_sorted_events(upper_track, high_events[speaker_id])
+        mid.tracks.append(upper_track)
+
+        lower_track = mido.MidiTrack()
+        lower_track.append(mido.MetaMessage("track_name", name=f"{speaker_id}-lower", time=0))
+        lower_channel = _speaker_lower_channel(speaker.channel)
+        lower_track.append(
+            mido.Message(
+                "program_change",
+                channel=lower_channel,
+                program=_gm_program_for_instrument(speaker.instrument),
+                time=0,
+            )
+        )
+        _add_pitch_bend_range_setup(lower_track, lower_channel, bend_range)
+        _append_sorted_events(lower_track, low_events[speaker_id])
+        mid.tracks.append(lower_track)
 
     clack_track = mido.MidiTrack()
     clack_track.append(mido.MetaMessage("track_name", name="clacks", time=0))
-    _append_sorted_events(clack_track, clack_events)
+    all_clacks: List[Tuple[int, mido.Message]] = []
+    for speaker_id in speakers:
+        all_clacks.extend(clack_events[speaker_id])
+    _append_sorted_events(clack_track, all_clacks)
     mid.tracks.append(clack_track)
 
     mid.save(str(midi_path))
@@ -437,67 +327,84 @@ def write_score_to_midi(score: FitherScore, midi_path: str | Path) -> Path:
 
 
 def write_score_tracks_to_wav(
-    score: FitherScore, tracks_dir: str | Path, options: AudioRenderOptions
+    score: FitherScoreV2, tracks_dir: str | Path, options: AudioRenderOptions
 ) -> List[Path]:
+    speakers = _inline_speakers_or_raise(score)
     tracks_dir = Path(tracks_dir)
     tracks_dir.mkdir(parents=True, exist_ok=True)
     midi_dir = tracks_dir / "midi"
     midi_dir.mkdir(parents=True, exist_ok=True)
-    pitch_bend_range = 12
-
-    high_events, low_events, clack_events = _collect_speaker_stem_events(
-        score, pitch_bend_range
-    )
+    bend_range = 12
+    high_events, low_events, clack_events = _collect_speaker_events(score, bend_range)
     written_wavs: List[Path] = []
 
     def _render_track(
-        speaker_id: str, suffix: str, events: List[Tuple[int, mido.Message]], is_clack: bool
+        speaker_id: str,
+        suffix: str,
+        events: List[Tuple[int, mido.Message]],
+        *,
+        is_clack: bool,
+        channel: int,
+        instrument: str | None,
     ) -> None:
-        speaker = score.speakers[speaker_id]
         midi_path = midi_dir / f"{speaker_id}.{suffix}.mid"
         wav_path = tracks_dir / f"{speaker_id}.{suffix}.wav"
 
-        mid = mido.MidiFile(ticks_per_beat=score.global_params.ticks_per_beat)
+        mid = mido.MidiFile(ticks_per_beat=_score_ticks_per_beat(score))
         tempo_track = mido.MidiTrack()
         tempo_track.append(
             mido.MetaMessage(
                 "set_tempo",
-                tempo=_tempo_bpm_to_microseconds(score.global_params.tempo_bpm),
+                tempo=_tempo_bpm_to_microseconds(_score_tempo_bpm(score)),
                 time=0,
             )
         )
         mid.tracks.append(tempo_track)
 
         track = mido.MidiTrack()
-        track.append(
-            mido.MetaMessage("track_name", name=f"{speaker_id}-{suffix}", time=0)
-        )
+        track.append(mido.MetaMessage("track_name", name=f"{speaker_id}-{suffix}", time=0))
         if not is_clack:
-            channel = _speaker_whistle_channel(speaker.channel)
             track.append(
                 mido.Message(
                     "program_change",
                     channel=channel,
-                    program=_gm_program_for_instrument(speaker.instrument),
+                    program=_gm_program_for_instrument(instrument),
                     time=0,
                 )
             )
-            _add_pitch_bend_range_setup(track, channel=channel, semitones=pitch_bend_range)
-            events.append((0, mido.Message("pitchwheel", channel=channel, pitch=0, time=0)))
-            _append_sorted_events(track, events)
-            track.append(mido.Message("pitchwheel", channel=channel, pitch=0, time=0))
-        else:
-            _append_sorted_events(track, events)
+            _add_pitch_bend_range_setup(track, channel, bend_range)
+        _append_sorted_events(track, events)
         mid.tracks.append(track)
 
         mid.save(str(midi_path))
         render_midi_to_wav(midi_path, wav_path, options)
         written_wavs.append(wav_path)
 
-    for speaker_id in score.speakers.keys():
-        _render_track(speaker_id, "high", high_events[speaker_id], is_clack=False)
-        _render_track(speaker_id, "low", low_events[speaker_id], is_clack=False)
-        _render_track(speaker_id, "clack", clack_events[speaker_id], is_clack=True)
+    for speaker_id, speaker in speakers.items():
+        _render_track(
+            speaker_id,
+            "high",
+            high_events[speaker_id],
+            is_clack=False,
+            channel=_speaker_upper_channel(speaker.channel),
+            instrument=speaker.instrument,
+        )
+        _render_track(
+            speaker_id,
+            "low",
+            low_events[speaker_id],
+            is_clack=False,
+            channel=_speaker_lower_channel(speaker.channel),
+            instrument=speaker.instrument,
+        )
+        _render_track(
+            speaker_id,
+            "clack",
+            clack_events[speaker_id],
+            is_clack=True,
+            channel=9,
+            instrument=None,
+        )
 
     return written_wavs
 
@@ -506,20 +413,197 @@ def render_midi_to_wav(midi_path: str | Path, wav_path: str | Path, options: Aud
     midi_path = Path(midi_path)
     wav_path = Path(wav_path)
     wav_path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "fluidsynth",
-            "-ni",
-            options.soundfont_path,
-            str(midi_path),
-            "-F",
-            str(wav_path),
-            "-r",
-            str(options.sample_rate),
-        ],
-        check=True,
+
+    command = [
+        "fluidsynth",
+        "-ni",
+        options.soundfont_path,
+        str(midi_path),
+        "-F",
+        str(wav_path),
+        "-r",
+        str(options.sample_rate),
+    ]
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
     )
+
+    midi_length = mido.MidiFile(str(midi_path)).length
+    try:
+        stdout, stderr = process.communicate(timeout=max(2.0, midi_length + 1.0))
+    except subprocess.TimeoutExpired:
+        process.kill()
+        stdout, stderr = process.communicate()
+        _render_midi_to_wav_fallback(midi_path, wav_path, options.sample_rate)
+        return wav_path
+
+    if process.returncode != 0:
+        raise subprocess.CalledProcessError(
+            process.returncode,
+            process.args,
+            output=stdout,
+            stderr=stderr,
+        )
+
+    if not wav_path.exists() or wav_path.stat().st_size == 0:
+        _render_midi_to_wav_fallback(midi_path, wav_path, options.sample_rate)
+
     return wav_path
+
+
+def _render_midi_to_wav_fallback(
+    midi_path: Path,
+    wav_path: Path,
+    sample_rate: int,
+) -> None:
+    notes, total_duration = _extract_midi_notes(midi_path)
+    sample_count = max(1, int(math.ceil((total_duration + 0.1) * sample_rate)))
+    samples = [0.0] * sample_count
+
+    for note in notes:
+        start_index = max(0, int(note.start * sample_rate))
+        end_index = min(sample_count, max(start_index + 1, int(math.ceil(note.end * sample_rate))))
+        if end_index <= start_index:
+            continue
+
+        duration = max(note.end - note.start, 1e-3)
+        amplitude = 0.12 * (note.velocity / 127.0)
+        if note.channel == 9:
+            _mix_clack(samples, start_index, end_index, sample_rate, amplitude)
+            continue
+
+        frequency = 440.0 * (2.0 ** ((note.note - 69 + note.bend_semitones) / 12.0))
+        _mix_tone(samples, start_index, end_index, sample_rate, amplitude, frequency, duration)
+
+    pcm = array(
+        "h",
+        (
+            int(max(-1.0, min(1.0, sample)) * 32767)
+            for sample in samples
+        ),
+    )
+    with wave.open(str(wav_path), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(pcm.tobytes())
+
+
+def _mix_tone(
+    samples: list[float],
+    start_index: int,
+    end_index: int,
+    sample_rate: int,
+    amplitude: float,
+    frequency: float,
+    duration: float,
+) -> None:
+    attack = min(0.01, duration / 4.0)
+    release = min(0.04, duration / 3.0)
+    for index in range(start_index, end_index):
+        rel_t = (index - start_index) / sample_rate
+        remaining = duration - rel_t
+        envelope = 1.0
+        if attack > 0 and rel_t < attack:
+            envelope = min(envelope, rel_t / attack)
+        if release > 0 and remaining < release:
+            envelope = min(envelope, max(0.0, remaining / release))
+        sample = math.sin(2.0 * math.pi * frequency * rel_t)
+        samples[index] += sample * amplitude * envelope
+
+
+def _mix_clack(
+    samples: list[float],
+    start_index: int,
+    end_index: int,
+    sample_rate: int,
+    amplitude: float,
+) -> None:
+    duration = max((end_index - start_index) / sample_rate, 1e-3)
+    for index in range(start_index, end_index):
+        rel_t = (index - start_index) / sample_rate
+        decay = math.exp(-18.0 * rel_t / duration)
+        sample = math.sin(2.0 * math.pi * 1600.0 * rel_t)
+        sample += 0.6 * math.sin(2.0 * math.pi * 2300.0 * rel_t)
+        sample += 0.35 * math.sin(2.0 * math.pi * 3100.0 * rel_t)
+        samples[index] += sample * amplitude * decay * 0.35
+
+
+@dataclass
+class _RenderedMidiNote:
+    start: float
+    end: float
+    note: int
+    velocity: int
+    channel: int
+    bend_semitones: float
+
+
+def _extract_midi_notes(midi_path: Path) -> tuple[list[_RenderedMidiNote], float]:
+    midi_file = mido.MidiFile(str(midi_path))
+    tempo = 500_000
+    current_time = 0.0
+    current_bend = {channel: 0.0 for channel in range(16)}
+    active_notes: dict[tuple[int, int], list[tuple[float, int, float]]] = {}
+    rendered_notes: list[_RenderedMidiNote] = []
+
+    for message in mido.merge_tracks(midi_file.tracks):
+        current_time += mido.tick2second(message.time, midi_file.ticks_per_beat, tempo)
+        if message.type == "set_tempo":
+            tempo = message.tempo
+            continue
+
+        if message.type == "pitchwheel":
+            current_bend[message.channel] = (message.pitch / 8192.0) * 12.0
+            continue
+
+        if message.type == "note_on" and message.velocity > 0:
+            active_notes.setdefault((message.channel, message.note), []).append(
+                (current_time, message.velocity, current_bend.get(message.channel, 0.0))
+            )
+            continue
+
+        if message.type not in {"note_off", "note_on"}:
+            continue
+
+        key = (message.channel, message.note)
+        instances = active_notes.get(key)
+        if not instances:
+            continue
+
+        start, velocity, bend_semitones = instances.pop(0)
+        rendered_notes.append(
+            _RenderedMidiNote(
+                start=start,
+                end=max(start + 0.01, current_time),
+                note=message.note,
+                velocity=velocity,
+                channel=message.channel,
+                bend_semitones=bend_semitones,
+            )
+        )
+        if not instances:
+            del active_notes[key]
+
+    for (channel, note), instances in active_notes.items():
+        for start, velocity, bend_semitones in instances:
+            rendered_notes.append(
+                _RenderedMidiNote(
+                    start=start,
+                    end=max(start + 0.05, current_time + 0.05),
+                    note=note,
+                    velocity=velocity,
+                    channel=channel,
+                    bend_semitones=bend_semitones,
+                )
+            )
+
+    total_duration = max((note.end for note in rendered_notes), default=max(current_time, 0.1))
+    return rendered_notes, total_duration
 
 
 def render_wav_to_mp3(wav_path: str | Path, mp3_path: str | Path, options: AudioRenderOptions) -> Path:

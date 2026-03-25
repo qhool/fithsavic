@@ -1,67 +1,67 @@
-from dataclasses import dataclass
-from typing import Any, Dict, List
+from __future__ import annotations
 
+from dataclasses import dataclass
+import hashlib
+from typing import Any, Dict, Literal
+
+from src.melody_variants import base_melody_tune, interpolate_tune_midi
 from src.romanization_parser import parse_dialogue
-from src.score_format import (
-    ClackTimbre,
-    FitherScore,
-    GlobalParams,
-    OnsetType,
-    Speaker,
-    Syllable,
-    SyllableContour,
-    Tune,
-    Utterance,
-    WhistleTimbre,
-    Word,
-    WidthClass,
+from src.schemas.score import (
+    Chunk,
+    ClackEvent,
+    ClackType,
+    EqualScale,
+    ExplicitSubtitleGroup,
+    ExplicitTokenizedLine,
+    FitherScoreV2,
+    NoteEvent,
+    PitchBasis,
+    RelativePitchRef,
+    ScoreGlobal,
+    SubtitleBlock,
+    TokenSpan,
 )
+from src.schemas.speaker import (
+    CharacteristicTune,
+    ClackTimbre,
+    Speaker,
+    SpeakerDefinitions,
+    SpeakerDefinitionsFileRef,
+    TuneAnchorPoint,
+    WhistleTimbre,
+)
+from src.tune_variation import TuneVariationProfile, vary_tune
+
+
+WIDTH_INTERVALS = {
+    0: 0,
+    1: 3,
+    2: 5,
+    3: 7,
+    4: 12,
+}
 
 
 @dataclass
 class ScoreGenerationOptions:
-    # Tuned for faster, conversation-like information rate.
     tempo_bpm: float = 132.0
     ticks_per_beat: int = 480
     concert_a_hz: float = 440.0
     syllable_duration_ticks: int = 150
     word_gap_ticks: int = 12
-    # Kept for backward compatibility. Prefer line_gap_ticks/speaker_change_gap_ticks.
     utterance_gap_ticks: int = 120
     line_gap_ticks: int = 80
     speaker_change_gap_ticks: int = 260
     whistle_offset_ticks: int = 8
     default_instrument: str = "flute"
     default_base_register_midi: int = 79
+    speaker_output_mode: Literal["inline", "external_file"] = "inline"
+    speaker_file_path: str | None = None
 
 
-def _build_speakers(dialogue: Dict[str, Any], options: ScoreGenerationOptions) -> Dict[str, Speaker]:
-    speakers: Dict[str, Speaker] = {}
-    for line in dialogue.get("lines", []):
-        speaker_id = line["speaker"]
-        if speaker_id in speakers:
-            continue
-        channel = len(speakers) + 1
-        instrument = options.default_instrument
-        base_register = options.default_base_register_midi + (channel - 1) * 2
-
-        # Dialogue defaults that keep S1 clearly lower and timbrally distinct.
-        if speaker_id == "S1":
-            instrument = "oboe"
-            base_register = 60
-        elif speaker_id == "S2":
-            instrument = "flute"
-            base_register = 76
-
-        speakers[speaker_id] = Speaker(
-            id=speaker_id,
-            channel=channel,
-            instrument=instrument,
-            base_register_midi=base_register,
-            whistle_timbre=WhistleTimbre(),
-            clack_timbre=ClackTimbre(),
-        )
-    return speakers
+def _stable_seed(*parts: object) -> int:
+    raw = "::".join(str(part) for part in parts)
+    return int.from_bytes(hashlib.sha256(raw.encode("utf-8")).digest()[:8], "big")
 
 
 def _cluster_to_bracketed(mood: Dict[str, Any] | None) -> str:
@@ -74,123 +74,246 @@ def _cluster_to_bracketed(mood: Dict[str, Any] | None) -> str:
     return f"⟦{raw}⟧"
 
 
-def _mood_label(mood: Dict[str, Any] | None) -> str:
-    if not mood:
-        return "unspecified"
-    raw = mood.get("raw", "")
-    mapping = {
-        ".": "statement",
-        ".0": "continuation",
-        ".^": "assertion_emphatic",
-        ".>": "statement_reported",
-        "?0": "question",
-        ".~": "statement_uncertain",
-        "!": "directive",
-        ".^*": "statement_emphatic_surprised",
-        ".:": "statement_contrast",
-        ".^:": "statement_correction",
-        "?*": "question_surprised",
-        ".~>": "speculation",
-    }
-    if raw in mapping:
-        return mapping[raw]
-    return f"mood_{raw}" if raw else "unspecified"
+def _metadata_speaker_overrides(dialogue: Dict[str, Any]) -> dict[str, Any]:
+    metadata = dialogue.get("metadata")
+    if not isinstance(metadata, dict):
+        return {}
+    speakers = metadata.get("speakers")
+    return speakers if isinstance(speakers, dict) else {}
 
 
-def _tune_from_mood(mood: Dict[str, Any] | None) -> Tune:
-    raw = (mood or {}).get("raw")
-    tune_map = {
-        ".": ("T1", "level", "low", "narrow", "aligned"),
-        ".0": ("T2", "level", "high", "narrow", "aligned"),
-        ".^": ("T3", "fall", "low", "wide", "aligned"),
-        ".>": ("T4", "fall", "high", "wide", "delayed_fall"),
-        "?0": ("T5", "rise", "high", "narrow", "aligned"),
-        ".~": ("T6", "rise", "low", "narrow", "softened"),
-        "!": ("T7", "rise-fall", "low", "wide", "aligned"),
-        ".^*": ("T8", "rise-fall", "high", "wide", "aligned"),
-        ".:": ("T9", "fall-rise", "high", "narrow", "aligned"),
-        ".^:": ("T10", "fall-rise", "low", "wide", "aligned"),
-        "?*": ("T11", "double-rise", "high", "wide", "aligned"),
-        ".~>": ("T12", "double-rise", "low", "narrow", "delayed_fall"),
-    }
-    if raw in tune_map:
-        cls, contour, terminal, range_name, timing = tune_map[raw]
-    else:
-        act = (mood or {}).get("act")
-        if act == "?":
-            cls, contour, terminal, range_name, timing = ("T5", "rise", "high", "narrow", "aligned")
-        elif act == "!":
-            cls, contour, terminal, range_name, timing = ("T7", "rise-fall", "low", "wide", "aligned")
-        elif act == "evaluative":
-            cls, contour, terminal, range_name, timing = ("T8", "rise-fall", "high", "wide", "aligned")
-        else:
-            cls, contour, terminal, range_name, timing = ("T1", "level", "low", "narrow", "aligned")
-
-    if contour == "fall":
-        points = [{"pos": 0.0, "upper_midi": 88}, {"pos": 1.0, "upper_midi": 82}]
-    elif contour == "rise":
-        points = [{"pos": 0.0, "upper_midi": 80}, {"pos": 1.0, "upper_midi": 88}]
-    elif contour == "rise-fall":
-        points = [{"pos": 0.0, "upper_midi": 82}, {"pos": 0.45, "upper_midi": 90}, {"pos": 1.0, "upper_midi": 83}]
-    elif contour == "fall-rise":
-        points = [{"pos": 0.0, "upper_midi": 88}, {"pos": 0.45, "upper_midi": 80}, {"pos": 1.0, "upper_midi": 86}]
-    elif contour == "double-rise":
-        points = [{"pos": 0.0, "upper_midi": 80}, {"pos": 0.5, "upper_midi": 85}, {"pos": 1.0, "upper_midi": 90}]
-    else:
-        points = [{"pos": 0.0, "upper_midi": 84}, {"pos": 1.0, "upper_midi": 84}]
-
-    return Tune.from_dict(
-        {
-            "class": cls,
-            "contour": contour,
-            "terminal": terminal,
-            "range": range_name,
-            "timing": timing,
-            "anchor_points": points,
-            "mood_cluster": _cluster_to_bracketed(mood),
-        }
+def _shift_tune(tune: CharacteristicTune, midi_shift: int) -> CharacteristicTune:
+    return CharacteristicTune(
+        class_=tune.class_,
+        contour=tune.contour,
+        terminal=tune.terminal,
+        range_=tune.range_,
+        timing=tune.timing,
+        anchor_points=[
+            TuneAnchorPoint(pos=point.pos, upper_midi=max(0, min(127, point.upper_midi + midi_shift)))
+            for point in tune.anchor_points
+        ],
+        mood_cluster=tune.mood_cluster,
     )
 
 
-def _utterance_text(utterance_ast: Dict[str, Any]) -> str:
-    words = [word["raw"] for word in utterance_ast.get("words", [])]
-    mood = utterance_ast.get("mood")
-    if mood:
-        words.append(_cluster_to_bracketed(mood))
-    return " ".join(words)
-
-
-def _word_to_score_word(word_ast: Dict[str, Any], options: ScoreGenerationOptions) -> Word:
-    return _word_to_score_word_with_timing(
-        word_ast,
-        syllable_duration_ticks=options.syllable_duration_ticks,
-        whistle_offset_ticks=options.whistle_offset_ticks,
+def _default_characteristic_tune(speaker_id: str, channel: int, base_register_midi: int) -> CharacteristicTune:
+    base = base_melody_tune()
+    center = sum(point.upper_midi for point in base.anchor_points) / len(base.anchor_points)
+    target_center = base_register_midi + 12
+    shifted = _shift_tune(base, int(round(target_center - center)))
+    profile = TuneVariationProfile(
+        min_upper_midi=max(0, base_register_midi - 2),
+        max_upper_midi=min(127, base_register_midi + 24),
+        max_step_jump=4,
+        max_anchor_shift=1,
+        max_time_shift=0.03,
+        range_scale_min=0.96,
+        range_scale_max=1.04,
     )
+    return vary_tune(shifted, profile, seed=_stable_seed(speaker_id, channel, "characteristic"))
 
 
-def _word_to_score_word_with_timing(
-    word_ast: Dict[str, Any], *, syllable_duration_ticks: int, whistle_offset_ticks: int
-) -> Word:
-    syllables: List[Syllable] = []
-    for syllable_ast in word_ast.get("syllables", []):
-        onset = OnsetType(syllable_ast["onset"])
-        contour = SyllableContour(syllable_ast["contour"])
-        width = WidthClass(int(syllable_ast["widthLevel"]))
-        whistle_offset = whistle_offset_ticks
-        clack_offset = 0
-        if onset == OnsetType.NONE:
-            whistle_offset = 0
-        syllables.append(
-            Syllable(
-                onset=onset,
-                contour=contour,
-                width=width,
-                duration_ticks=syllable_duration_ticks,
-                clack_offset_ticks=clack_offset,
-                whistle_offset_ticks=whistle_offset,
-            )
+def _speaker_from_override(
+    speaker_id: str,
+    override: Any,
+    *,
+    channel: int,
+    instrument: str,
+    base_register: int,
+) -> Speaker:
+    if isinstance(override, str):
+        return Speaker(
+            id=speaker_id,
+            name=override,
+            channel=channel,
+            instrument=instrument,
+            base_register_midi=base_register,
         )
-    return Word(romanized=word_ast["raw"], syllables=syllables)
+
+    if isinstance(override, dict):
+        payload = dict(override)
+        payload.setdefault("id", speaker_id)
+        payload.setdefault("channel", channel)
+        payload.setdefault("instrument", instrument)
+        payload.setdefault("base_register_midi", base_register)
+        return Speaker.model_validate(payload)
+
+    return Speaker(
+        id=speaker_id,
+        channel=channel,
+        instrument=instrument,
+        base_register_midi=base_register,
+    )
+
+
+def _build_speakers(dialogue: Dict[str, Any], options: ScoreGenerationOptions) -> dict[str, Speaker]:
+    overrides = _metadata_speaker_overrides(dialogue)
+    speakers: dict[str, Speaker] = {}
+    for line in dialogue.get("lines", []):
+        speaker_id = line["speaker"]
+        if speaker_id in speakers:
+            continue
+
+        channel = len(speakers) + 1
+        instrument = options.default_instrument
+        base_register = options.default_base_register_midi + (channel - 1) * 2
+        if speaker_id == "S1":
+            instrument = "oboe"
+            base_register = 60
+        elif speaker_id == "S2":
+            instrument = "flute"
+            base_register = 76
+
+        speaker = _speaker_from_override(
+            speaker_id,
+            overrides.get(speaker_id),
+            channel=channel,
+            instrument=instrument,
+            base_register=base_register,
+        )
+        if speaker.characteristic_tune is None:
+            speaker.characteristic_tune = _default_characteristic_tune(
+                speaker_id,
+                speaker.channel or channel,
+                speaker.base_register_midi or base_register,
+            )
+        if speaker.whistle_timbre is None:
+            speaker.whistle_timbre = WhistleTimbre()
+        if speaker.clack_timbre is None:
+            speaker.clack_timbre = ClackTimbre()
+        if speaker.channel is None:
+            speaker.channel = channel
+        if speaker.instrument is None:
+            speaker.instrument = instrument
+        if speaker.base_register_midi is None:
+            speaker.base_register_midi = base_register
+        speakers[speaker_id] = speaker
+    return speakers
+
+
+def _mood_shifted_tune(base_tune: CharacteristicTune, mood: Dict[str, Any] | None) -> CharacteristicTune:
+    points = [TuneAnchorPoint(pos=point.pos, upper_midi=point.upper_midi) for point in base_tune.anchor_points]
+    act = (mood or {}).get("act")
+    raw = (mood or {}).get("raw", "")
+    force = (mood or {}).get("force")
+    knowledge = (mood or {}).get("knowledge") or ""
+
+    if act == "?":
+        points[-1] = TuneAnchorPoint(pos=points[-1].pos, upper_midi=min(127, points[-1].upper_midi + 4))
+    elif act in {"!", "evaluative"}:
+        peak_index = max(range(len(points)), key=lambda idx: points[idx].upper_midi)
+        points[peak_index] = TuneAnchorPoint(
+            pos=points[peak_index].pos,
+            upper_midi=min(127, points[peak_index].upper_midi + 4),
+        )
+        points[-1] = TuneAnchorPoint(pos=points[-1].pos, upper_midi=max(0, points[-1].upper_midi - 2))
+    else:
+        points[-1] = TuneAnchorPoint(pos=points[-1].pos, upper_midi=max(0, points[-1].upper_midi - 2))
+
+    if force == "^":
+        points = [
+            TuneAnchorPoint(pos=point.pos, upper_midi=max(0, min(127, point.upper_midi + 2)))
+            for point in points
+        ]
+    elif force == "~":
+        center = sum(point.upper_midi for point in points) / len(points)
+        points = [
+            TuneAnchorPoint(
+                pos=point.pos,
+                upper_midi=int(round(center + (point.upper_midi - center) * 0.85)),
+            )
+            for point in points
+        ]
+
+    if ">" in knowledge and len(points) >= 3:
+        points[-2] = TuneAnchorPoint(pos=points[-2].pos, upper_midi=min(127, points[-2].upper_midi + 2))
+    if raw.endswith("0"):
+        points[-1] = TuneAnchorPoint(pos=points[-1].pos, upper_midi=min(127, points[-1].upper_midi + 2))
+
+    return CharacteristicTune(
+        class_=raw or base_tune.class_,
+        contour=base_tune.contour,
+        terminal=base_tune.terminal,
+        range_=base_tune.range_,
+        timing=base_tune.timing,
+        anchor_points=points,
+        mood_cluster=_cluster_to_bracketed(mood),
+    )
+
+
+def _variation_profile_for_tune(
+    tune: CharacteristicTune,
+    mood: Dict[str, Any] | None,
+) -> TuneVariationProfile:
+    mids = [point.upper_midi for point in tune.anchor_points]
+    act = (mood or {}).get("act")
+    force = (mood or {}).get("force")
+    max_anchor_shift = 2 if act in {"?", "!", "evaluative"} else 1
+    max_time_shift = 0.06 if act == "?" else 0.03
+    range_scale_min = 0.95
+    range_scale_max = 1.05
+    if force == "^":
+        range_scale_max = 1.12
+    elif force == "~":
+        range_scale_max = 1.0
+        range_scale_min = 0.88
+
+    return TuneVariationProfile(
+        min_upper_midi=max(0, min(mids) - 6),
+        max_upper_midi=min(127, max(mids) + 6),
+        max_step_jump=5,
+        max_anchor_shift=max_anchor_shift,
+        max_time_shift=max_time_shift,
+        range_scale_min=range_scale_min,
+        range_scale_max=range_scale_max,
+    )
+
+
+def _realize_chunk_tune(
+    speaker: Speaker,
+    mood: Dict[str, Any] | None,
+    chunk_id: str,
+) -> CharacteristicTune:
+    if speaker.characteristic_tune is None:
+        raise ValueError(f"speaker '{speaker.id}' does not define a characteristic tune")
+    mood_tune = _mood_shifted_tune(speaker.characteristic_tune, mood)
+    profile = _variation_profile_for_tune(mood_tune, mood)
+    return vary_tune(mood_tune, profile, seed=_stable_seed(speaker.id, chunk_id, (mood or {}).get("raw", "")))
+
+
+def _contour_end_interval(
+    contour: str,
+    current_interval: int,
+    previous_interval: int | None,
+    next_interval: int | None,
+) -> int:
+    if contour == "parallel":
+        return current_interval
+
+    if contour == "converging":
+        neighbor = next_interval if next_interval is not None else previous_interval
+        if neighbor is None:
+            return max(1, current_interval - max(1, current_interval // 2))
+        diff = neighbor - current_interval
+        step = max(1, abs(diff + 1) // 2)
+        return max(1, current_interval + (_sign(diff) * step))
+
+    neighbor = previous_interval if previous_interval is not None else next_interval
+    if neighbor is None:
+        return current_interval + max(1, current_interval // 2)
+    diff = current_interval - neighbor
+    direction = _sign(diff) if diff != 0 else 1
+    step = max(1, abs(diff + 1) // 2)
+    return max(1, current_interval + (direction * step))
+
+
+def _sign(value: int) -> int:
+    if value > 0:
+        return 1
+    if value < 0:
+        return -1
+    return 0
 
 
 def _line_timing_overrides(
@@ -223,76 +346,233 @@ def _line_timing_overrides(
         return defaults
 
     out = defaults.copy()
-    for key in defaults.keys():
+    for key in defaults:
         if key in profile:
             out[key] = int(profile[key])
     if "rate_scale" in profile:
         scale = float(profile["rate_scale"])
         if scale > 0:
-            for key in defaults.keys():
+            for key in defaults:
                 out[key] = max(1, int(round(out[key] * scale)))
     return out
 
 
+def _speaker_output(
+    speakers: dict[str, Speaker],
+    options: ScoreGenerationOptions,
+) -> SpeakerDefinitions:
+    if options.speaker_output_mode == "inline":
+        return speakers
+    if not options.speaker_file_path:
+        raise ValueError("speaker_file_path is required when speaker_output_mode='external_file'")
+    return SpeakerDefinitionsFileRef(path=options.speaker_file_path)
+
+
+def _build_romanization_subtitles(
+    words: list[dict[str, Any]],
+    word_starts_s: list[float],
+    chunk_duration_s: float,
+) -> list[SubtitleBlock]:
+    if not words:
+        return []
+
+    tokens = [word["raw"] for word in words]
+    text = ""
+    token_spans: list[TokenSpan] = []
+    cursor = 0
+    for index, token in enumerate(tokens):
+        if index:
+            text += " "
+            cursor += 1
+        start = cursor
+        text += token
+        cursor += len(token)
+        token_spans.append(TokenSpan(start=start, end=cursor))
+
+    return [
+        SubtitleBlock(
+            start=0.0,
+            end=chunk_duration_s,
+            blocks=[
+                ExplicitSubtitleGroup(
+                    name="romanization",
+                    description="Romanized words",
+                    lines=[
+                        ExplicitTokenizedLine(
+                            text=text,
+                            token_spans=token_spans,
+                            time_indices=word_starts_s,
+                        )
+                    ],
+                )
+            ],
+        )
+    ]
+
+
 def generate_score_from_parsed_dialogue(
     dialogue: Dict[str, Any], options: ScoreGenerationOptions | None = None
-) -> FitherScore:
+) -> FitherScoreV2:
     options = options or ScoreGenerationOptions()
     speakers = _build_speakers(dialogue, options)
+    sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
 
-    utterances: List[Utterance] = []
+    chunks: list[Chunk] = []
     start_tick = 0
     for idx, line in enumerate(dialogue.get("lines", [])):
         utterance_ast = line["utterance"]
+        words = utterance_ast.get("words", [])
         timing = _line_timing_overrides(dialogue, line, options)
-        words = [
-            _word_to_score_word_with_timing(
-                word,
-                syllable_duration_ticks=timing["syllable_duration_ticks"],
-                whistle_offset_ticks=timing["whistle_offset_ticks"],
-            )
-            for word in utterance_ast.get("words", [])
-        ]
+        syllable_duration_ticks = timing["syllable_duration_ticks"]
+        word_gap_ticks = timing["word_gap_ticks"]
+        whistle_offset_ticks = timing["whistle_offset_ticks"]
 
-        syllable_count = sum(len(word.syllables) for word in words)
-        duration_ticks = syllable_count * timing["syllable_duration_ticks"]
+        speaker = speakers[line["speaker"]]
+        realized_tune = _realize_chunk_tune(speaker, utterance_ast.get("mood"), f"u{idx + 1}")
+
+        total_syllables = sum(len(word.get("syllables", [])) for word in words)
+        duration_ticks = total_syllables * syllable_duration_ticks
         if words:
-            duration_ticks += (len(words) - 1) * timing["word_gap_ticks"]
+            duration_ticks += (len(words) - 1) * word_gap_ticks
 
-        utterances.append(
-            Utterance(
+        upper_notes: list[NoteEvent] = []
+        lower_notes: list[NoteEvent] = []
+        clacks: list[ClackEvent] = []
+        interval_stream = [
+            WIDTH_INTERVALS[int(syllable["widthLevel"])]
+            for word in words
+            for syllable in word.get("syllables", [])
+        ]
+        word_starts_s: list[float] = []
+
+        cursor = 0
+        syllable_index = 0
+        base_register = speaker.base_register_midi or options.default_base_register_midi
+        for word_index, word in enumerate(words):
+            word_starts_s.append(cursor * sec_per_tick)
+            for syllable in word.get("syllables", []):
+                midpoint = cursor + (syllable_duration_ticks / 2)
+                rel_pos = midpoint / max(duration_ticks, 1)
+                upper_midi = interpolate_tune_midi(realized_tune, rel_pos)
+                upper_degree = upper_midi - base_register
+                interval = interval_stream[syllable_index]
+                previous_interval = interval_stream[syllable_index - 1] if syllable_index > 0 else None
+                next_interval = (
+                    interval_stream[syllable_index + 1]
+                    if syllable_index < len(interval_stream) - 1
+                    else None
+                )
+                end_interval = _contour_end_interval(
+                    str(syllable["contour"]),
+                    interval,
+                    previous_interval,
+                    next_interval,
+                )
+
+                note_start_ticks = cursor + (0 if syllable["onset"] == "none" else whistle_offset_ticks)
+                note_duration_ticks = max(1, syllable_duration_ticks - (note_start_ticks - cursor))
+                note_start_s = note_start_ticks * sec_per_tick
+                note_duration_s = note_duration_ticks * sec_per_tick
+
+                upper_notes.append(
+                    NoteEvent(
+                        start=note_start_s,
+                        duration=note_duration_s,
+                        pitch=RelativePitchRef(
+                            degree=upper_degree,
+                            basis=PitchBasis.NEUTRAL_UPPER,
+                        ),
+                    )
+                )
+
+                lower_start_degree = upper_degree - interval
+                lower_end_degree = upper_degree - end_interval
+                if syllable["contour"] == "parallel":
+                    lower_notes.append(
+                        NoteEvent(
+                            start=note_start_s,
+                            duration=note_duration_s,
+                            pitch=RelativePitchRef(
+                                degree=lower_start_degree,
+                                basis=PitchBasis.NEUTRAL_LOWER,
+                            ),
+                        )
+                    )
+                else:
+                    first_ticks = max(1, note_duration_ticks // 2)
+                    second_ticks = max(1, note_duration_ticks - first_ticks)
+                    lower_notes.append(
+                        NoteEvent(
+                            start=note_start_s,
+                            duration=first_ticks * sec_per_tick,
+                            pitch=RelativePitchRef(
+                                degree=lower_start_degree,
+                                basis=PitchBasis.NEUTRAL_LOWER,
+                            ),
+                        )
+                    )
+                    lower_notes.append(
+                        NoteEvent(
+                            start=(note_start_ticks + first_ticks) * sec_per_tick,
+                            duration=second_ticks * sec_per_tick,
+                            pitch=RelativePitchRef(
+                                degree=lower_end_degree,
+                                basis=PitchBasis.NEUTRAL_LOWER,
+                            ),
+                        )
+                    )
+
+                onset = str(syllable["onset"])
+                if onset == "soft":
+                    clacks.append(ClackEvent(start=cursor * sec_per_tick, clack_type=ClackType.SOFT))
+                elif onset == "hard":
+                    clacks.append(ClackEvent(start=cursor * sec_per_tick, clack_type=ClackType.HARD))
+
+                cursor += syllable_duration_ticks
+                syllable_index += 1
+
+            if word_index < len(words) - 1:
+                cursor += word_gap_ticks
+
+        chunk_duration_s = (cursor * sec_per_tick) + 1e-9
+        chunks.append(
+            Chunk(
                 id=f"u{idx + 1}",
                 speaker=line["speaker"],
-                start_tick=start_tick,
-                text=_utterance_text(utterance_ast),
-                mood=_mood_label(utterance_ast.get("mood")),
-                tune=_tune_from_mood(utterance_ast.get("mood")),
-                words=words,
-                duration_ticks=duration_ticks,
+                start=start_tick * sec_per_tick,
+                duration=chunk_duration_s,
+                upper_notes=upper_notes,
+                lower_notes=lower_notes,
+                clacks=clacks,
+                subtitles=_build_romanization_subtitles(words, word_starts_s, chunk_duration_s),
             )
         )
+
         if idx < len(dialogue.get("lines", [])) - 1:
             next_speaker = dialogue["lines"][idx + 1]["speaker"]
-            if next_speaker != line["speaker"]:
-                gap_ticks = timing["speaker_change_gap_ticks"]
-            else:
-                gap_ticks = timing["line_gap_ticks"]
+            gap_ticks = (
+                timing["speaker_change_gap_ticks"]
+                if next_speaker != line["speaker"]
+                else timing["line_gap_ticks"]
+            )
         else:
             gap_ticks = 0
         start_tick += duration_ticks + gap_ticks
 
-    return FitherScore(
-        global_params=GlobalParams(
-            tempo_bpm=options.tempo_bpm,
-            ticks_per_beat=options.ticks_per_beat,
-            concert_a_hz=options.concert_a_hz,
+    return FitherScoreV2(
+        global_=ScoreGlobal(
+            scale=EqualScale(
+                kind="equal",
+                divisions=12,
+                names=["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"],
+            )
         ),
-        speakers=speakers,
-        utterances=utterances,
+        speakers=_speaker_output(speakers, options),
+        chunks=chunks,
     )
 
 
 def generate_score_from_dialogue_text(
     text: str, options: ScoreGenerationOptions | None = None
-) -> FitherScore:
+) -> FitherScoreV2:
     return generate_score_from_parsed_dialogue(parse_dialogue(text), options=options)

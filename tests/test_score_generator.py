@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.romanization_parser import parse_dialogue
-from src.score_format import FitherScore
+from src.schemas.score import FitherScoreV2
 from src.score_generator import (
     ScoreGenerationOptions,
     generate_score_from_dialogue_text,
@@ -24,29 +24,29 @@ def test_generate_score_from_dialogue_text():
     dialogue = "S1: q<′ k″ = ⟦.>⟧\nS2: < k<′ ⟦?0⟧"
     score = generate_score_from_dialogue_text(dialogue)
 
-    assert score.format == "fither-score-v1"
+    assert score.format == "fither-score-v2"
     assert set(score.speakers.keys()) == {"S1", "S2"}
-    assert len(score.utterances) == 2
+    assert len(score.chunks) == 2
 
-    u1 = score.utterances[0]
-    u2 = score.utterances[1]
-    assert u1.speaker == "S1"
-    assert u2.speaker == "S2"
-    assert u1.tune.class_id == "T4"
-    assert u2.tune.class_id == "T5"
-    assert u2.start_tick > u1.start_tick
-    assert u1.duration_ticks > 0
+    c1 = score.chunks[0]
+    c2 = score.chunks[1]
+    assert c1.speaker == "S1"
+    assert c2.speaker == "S2"
+    assert c2.start > c1.start
+    assert c1.duration > 0
+    assert score.speakers["S1"].characteristic_tune is not None
+    assert score.speakers["S2"].characteristic_tune is not None
 
 
 def test_generate_score_from_parsed_dialogue_and_validate():
     parsed = parse_dialogue("S1: k2<1>3 q4 = [[?+;]]")
     score = generate_score_from_parsed_dialogue(parsed)
 
-    # Validate generated object against strict score parser.
-    validated = FitherScore.from_dict(score.to_dict())
+    validated = FitherScoreV2.model_validate_json(score.model_dump_json(by_alias=True))
     assert validated.format == score.format
-    assert validated.utterances[0].words[0].syllables[0].width == 2
-    assert validated.utterances[0].words[1].syllables[0].onset.value == "soft"
+    assert len(validated.chunks[0].upper_notes) == 5
+    assert len(validated.chunks[0].lower_notes) >= 5
+    assert validated.chunks[0].clacks[0].clack_type.value == "hard"
 
 
 def test_generation_options_affect_timing():
@@ -57,7 +57,9 @@ def test_generation_options_affect_timing():
         utterance_gap_ticks=10,
     )
     score = generate_score_from_parsed_dialogue(parsed, options=options)
-    assert score.utterances[0].duration_ticks == 340
+    first_chunk = score.chunks[0]
+    expected_duration_seconds = (3 * 100 + 2 * 20) * 60.0 / (options.tempo_bpm * options.ticks_per_beat)
+    assert first_chunk.duration == pytest.approx(expected_duration_seconds)
 
 
 def test_sample_dialogue_parsing_and_score_generation_end_to_end():
@@ -69,30 +71,31 @@ def test_sample_dialogue_parsing_and_score_generation_end_to_end():
 
     assert len(parsed["lines"]) == 22
     assert set(score.speakers.keys()) == {"S1", "S2"}
-    assert len(score.utterances) == len(parsed["lines"])
-    assert score.utterances[0].speaker == "S1"
-    assert score.utterances[1].speaker == "S2"
+    assert len(score.chunks) == len(parsed["lines"])
+    assert score.chunks[0].speaker == "S1"
+    assert score.chunks[1].speaker == "S2"
 
-    validated = FitherScore.from_dict(score.to_dict())
-    assert validated.format == "fither-score-v1"
+    validated = FitherScoreV2.model_validate_json(score.model_dump_json(by_alias=True))
+    assert validated.format == "fither-score-v2"
 
 
-def test_speaker_defaults_are_timbre_and_register_distinct():
+def test_speaker_defaults_are_timbre_register_and_tune_distinct():
     score = generate_score_from_dialogue_text("S1: k\nS2: q")
     s1 = score.speakers["S1"]
     s2 = score.speakers["S2"]
     assert s1.instrument == "oboe"
     assert s2.instrument == "flute"
-    assert s2.base_register_midi - s1.base_register_midi > 12
+    assert (s2.base_register_midi or 0) - (s1.base_register_midi or 0) > 12
+    assert s1.characteristic_tune != s2.characteristic_tune
 
 
 def test_line_gaps_same_speaker_vs_speaker_change():
     dialogue = "S1: k\nS1: q\nS2: <"
     score = generate_score_from_dialogue_text(dialogue)
-    u1, u2, u3 = score.utterances
+    c1, c2, c3 = score.chunks
 
-    gap_same = u2.start_tick - (u1.start_tick + u1.duration_ticks)
-    gap_change = u3.start_tick - (u2.start_tick + u2.duration_ticks)
+    gap_same = c2.start - (c1.start + c1.duration)
+    gap_change = c3.start - (c2.start + c2.duration)
     assert gap_change > gap_same
 
 
@@ -109,12 +112,20 @@ S1 (slowly): k q
 S1: k q
 """
     score = generate_score_from_dialogue_text(dialogue)
-    u1, u2 = score.utterances
+    c1, c2 = score.chunks
+    default_options = ScoreGenerationOptions()
+    sec_per_tick = 60.0 / (default_options.tempo_bpm * default_options.ticks_per_beat)
 
-    # u1: 2 syllables * 240 + 1 gap * 40
-    assert u1.duration_ticks == 520
-    # u2 uses defaults (150, 12): 2*150 + 12
-    assert u2.duration_ticks == 312
+    assert c1.duration == pytest.approx((2 * 240 + 40) * sec_per_tick)
+    assert c2.duration == pytest.approx((2 * 150 + 12) * sec_per_tick)
+    assert c2.start == pytest.approx(c1.start + c1.duration + 120 * sec_per_tick)
 
-    # Start of second line should include custom line gap from first line profile.
-    assert u2.start_tick == u1.start_tick + u1.duration_ticks + 120
+
+def test_generator_can_emit_external_speaker_reference():
+    options = ScoreGenerationOptions(
+        speaker_output_mode="external_file",
+        speaker_file_path="speakers/demo.json",
+    )
+    score = generate_score_from_dialogue_text("S1: k", options=options)
+    assert score.speakers.type == "external_file"
+    assert score.speakers.path == "speakers/demo.json"

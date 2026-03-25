@@ -64,11 +64,62 @@
   "speakers": {
     "S1": {
       "id": "S1",
-      "name": "Adult"
+      "name": "Adult",
+      "channel": 1,
+      "instrument": "oboe",
+      "base_register_midi": 60,
+      "characteristic_tune": {
+        "class": "S1_BASE",
+        "contour": "fall",
+        "terminal": "low",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 72
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 67
+          }
+        ],
+        "mood_cluster": "⟦.⟧"
+      },
+      "whistle_timbre": {
+        "attack_ms": 35,
+        "release_ms": 90
+      },
+      "clack_timbre": {
+        "instrument": "woodblock",
+        "hard_midi": 76,
+        "soft_midi": 77
+      }
     },
     "S2": {
       "id": "S2",
-      "name": "Child"
+      "name": "Child",
+      "channel": 2,
+      "instrument": "flute",
+      "base_register_midi": 76,
+      "characteristic_tune": {
+        "class": "S2_BASE",
+        "contour": "rise",
+        "terminal": "high",
+        "range": "narrow",
+        "timing": "aligned",
+        "anchor_points": [
+          {
+            "pos": 0.0,
+            "upper_midi": 79
+          },
+          {
+            "pos": 1.0,
+            "upper_midi": 84
+          }
+        ],
+        "mood_cluster": "⟦?⟧"
+      }
     }
   },
   "chunks": [

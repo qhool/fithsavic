@@ -3,12 +3,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.score_format import Tune
+from src.schemas.speaker import CharacteristicTune
 from src.tune_variation import TuneVariationProfile, generate_tune_variants, vary_tune
 
 
 def _make_tune(contour: str, points):
-    return Tune.from_dict(
+    return CharacteristicTune.model_validate(
         {
             "class": "T",
             "contour": contour,
