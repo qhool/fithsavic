@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.schemas.common import ExpressionContext, Signal
+from src.schemas.common import CommonChunk, ExpressionContext, Signal
 from src.schemas.speaker import SpeakerDefinitions, inline_speakers
 
 
@@ -66,13 +66,7 @@ class Channels(BaseModel):
     jaw: Jaw
 
 
-class VocalMotorChunk(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    id: str
-    speaker: str
-    start: Annotated[float, Field(ge=0)]
-    duration: Annotated[float, Field(gt=0)]
+class VocalMotorChunk(CommonChunk):
     channels: Channels
 
     @staticmethod

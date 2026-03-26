@@ -1,12 +1,22 @@
 from __future__ import annotations
 
-import re
 from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.schemas.common import ExpressionContext, Signal
+from src.schemas.common import (
+    CommonChunk,
+    ExplicitSubtitleGroup,
+    ExplicitTokenizedLine,
+    ExpressionContext,
+    Signal,
+    SubtitleBlock,
+    SubtitleGroup,
+    TokenSpan,
+    WordSubtitleGroup,
+    WordTokenizedLine,
+)
 from src.schemas.speaker import Speaker, SpeakerDefinitions, inline_speakers
 
 
@@ -159,143 +169,10 @@ class ClackEvent(BaseModel):
 
 
 # -----------------------------
-# Subtitle types
-# -----------------------------
-
-class TokenizationMethod(str, Enum):
-    EXPLICIT = "explicit"
-    WORDS = "words"
-
-
-class TokenSpan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    start: int = Field(ge=0)
-    end: int = Field(ge=0)
-
-    @model_validator(mode="after")
-    def validate_span(self) -> "TokenSpan":
-        if self.end < self.start:
-            raise ValueError("token span end must be >= start")
-        return self
-
-
-class ExplicitTokenizedLine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    text: str
-    token_spans: list[TokenSpan]
-    time_indices: list[float]
-
-    @model_validator(mode="after")
-    def validate_line(self) -> "ExplicitTokenizedLine":
-        if not self.text:
-            raise ValueError("text must not be empty")
-        if not self.token_spans:
-            raise ValueError("explicit-tokenized line must contain at least one token span")
-        if len(self.time_indices) != len(self.token_spans):
-            raise ValueError("time_indices length must equal token_spans length")
-
-        spans = [(s.start, s.end) for s in self.token_spans]
-        if spans != sorted(spans):
-            raise ValueError("token spans must be ordered")
-
-        prev_end = -1
-        for span in self.token_spans:
-            if span.end > len(self.text):
-                raise ValueError("token span exceeds text length")
-            if span.start < prev_end:
-                raise ValueError("token spans must not overlap")
-            prev_end = span.end
-
-        if self.time_indices != sorted(self.time_indices):
-            raise ValueError("time_indices must be nondecreasing")
-        if any(t < 0 for t in self.time_indices):
-            raise ValueError("time indices must be >= 0")
-
-        return self
-
-
-class WordTokenizedLine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    text: str
-    time_indices: list[float]
-
-    @model_validator(mode="after")
-    def validate_line(self) -> "WordTokenizedLine":
-        if not self.text:
-            raise ValueError("text must not be empty")
-
-        tokens = re.findall(r"\w+", self.text)
-        if not tokens:
-            raise ValueError("word-tokenized line must contain at least one token")
-
-        if len(self.time_indices) != len(tokens):
-            raise ValueError("time_indices length must equal number of \\w+ tokens")
-
-        if self.time_indices != sorted(self.time_indices):
-            raise ValueError("time_indices must be nondecreasing")
-        if any(t < 0 for t in self.time_indices):
-            raise ValueError("time indices must be >= 0")
-
-        return self
-
-
-class ExplicitSubtitleGroup(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    description: str | None = None
-    tokenization: Literal["explicit"] = "explicit"
-    lines: list[ExplicitTokenizedLine]
-
-    @model_validator(mode="after")
-    def validate_group(self) -> "ExplicitSubtitleGroup":
-        if not self.lines:
-            raise ValueError("subtitle group must contain at least one line")
-        return self
-
-
-class WordSubtitleGroup(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    description: str | None = None
-    tokenization: Literal["words"] = "words"
-    lines: list[WordTokenizedLine]
-
-    @model_validator(mode="after")
-    def validate_group(self) -> "WordSubtitleGroup":
-        if not self.lines:
-            raise ValueError("subtitle group must contain at least one line")
-        return self
-
-
-SubtitleGroup = ExplicitSubtitleGroup | WordSubtitleGroup
-
-
-class SubtitleBlock(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    start: float = Field(ge=0)
-    end: float = Field(ge=0)
-    blocks: list[SubtitleGroup]
-
-    @model_validator(mode="after")
-    def validate_block(self) -> "SubtitleBlock":
-        if self.end < self.start:
-            raise ValueError("subtitle block end must be >= start")
-        if not self.blocks:
-            raise ValueError("subtitle block must contain at least one subtitle group")
-        return self
-
-
-# -----------------------------
 # Chunk / speaker / score
 # -----------------------------
 
-class Chunk(BaseModel):
+class Chunk(CommonChunk):
     """
     A stretch of speech between pauses.
 
@@ -306,18 +183,10 @@ class Chunk(BaseModel):
     - chunk-level expression curves
     - subtitle annotations
     """
-    model_config = ConfigDict(extra="forbid")
-
-    id: str
-    speaker: str
-    start: float = Field(ge=0)
-    duration: float = Field(gt=0)
-
     upper_notes: list[NoteEvent]
     lower_notes: list[NoteEvent]
     clacks: list[ClackEvent] = Field(default_factory=list)
     expression: list[ExpressionCurve] = Field(default_factory=list)
-    subtitles: list[SubtitleBlock] = Field(default_factory=list)
 
     @staticmethod
     def _check_event_order(name: str, events: list) -> None:
@@ -352,18 +221,6 @@ class Chunk(BaseModel):
                 raise ValueError(
                     f"expression signal '{ec.channel}' extends beyond chunk duration"
                 )
-
-        for subtitle in self.subtitles:
-            if subtitle.start > self.duration or subtitle.end > self.duration:
-                raise ValueError("subtitle block extends beyond chunk duration")
-
-            for group in subtitle.blocks:
-                for line in group.lines:
-                    for t in line.time_indices:
-                        if t < subtitle.start or t > subtitle.end:
-                            raise ValueError(
-                                "subtitle time index must lie within its subtitle block"
-                            )
 
         return self
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping, TypeAlias
 
 import sympy as sp
@@ -360,3 +361,174 @@ class ExpressionContext(BaseModel):
             raise ValueError(f"unknown symbol(s) in expression '{expr}': {joined}")
 
         return sp.piecewise_fold(parsed)
+
+
+class TokenSpan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_span(self) -> "TokenSpan":
+        if self.end < self.start:
+            raise ValueError("token span end must be >= start")
+        return self
+
+
+class ExplicitTokenizedLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    token_spans: list[TokenSpan]
+    time_indices: list[float]
+
+    @model_validator(mode="after")
+    def validate_line(self) -> "ExplicitTokenizedLine":
+        if not self.text:
+            raise ValueError("text must not be empty")
+        if not self.token_spans:
+            raise ValueError("explicit-tokenized line must contain at least one token span")
+        if len(self.time_indices) != len(self.token_spans):
+            raise ValueError("time_indices length must equal token_spans length")
+
+        spans = [(s.start, s.end) for s in self.token_spans]
+        if spans != sorted(spans):
+            raise ValueError("token spans must be ordered")
+
+        prev_end = -1
+        for span in self.token_spans:
+            if span.end > len(self.text):
+                raise ValueError("token span exceeds text length")
+            if span.start < prev_end:
+                raise ValueError("token spans must not overlap")
+            prev_end = span.end
+
+        if self.time_indices != sorted(self.time_indices):
+            raise ValueError("time_indices must be nondecreasing")
+        if any(t < 0 for t in self.time_indices):
+            raise ValueError("time indices must be >= 0")
+
+        return self
+
+
+class WordTokenizedLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    time_indices: list[float]
+
+    @model_validator(mode="after")
+    def validate_line(self) -> "WordTokenizedLine":
+        if not self.text:
+            raise ValueError("text must not be empty")
+
+        tokens = re.findall(r"\w+", self.text)
+        if not tokens:
+            raise ValueError("word-tokenized line must contain at least one token")
+
+        if len(self.time_indices) != len(tokens):
+            raise ValueError("time_indices length must equal number of \\w+ tokens")
+
+        if self.time_indices != sorted(self.time_indices):
+            raise ValueError("time_indices must be nondecreasing")
+        if any(t < 0 for t in self.time_indices):
+            raise ValueError("time indices must be >= 0")
+
+        return self
+
+
+class ExplicitSubtitleGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+    tokenization: str = "explicit"
+    lines: list[ExplicitTokenizedLine]
+
+    @model_validator(mode="after")
+    def validate_group(self) -> "ExplicitSubtitleGroup":
+        if self.tokenization != "explicit":
+            raise ValueError("explicit subtitle group tokenization must be 'explicit'")
+        if not self.lines:
+            raise ValueError("subtitle group must contain at least one line")
+        return self
+
+
+class WordSubtitleGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+    tokenization: str = "words"
+    lines: list[WordTokenizedLine]
+
+    @model_validator(mode="after")
+    def validate_group(self) -> "WordSubtitleGroup":
+        if self.tokenization != "words":
+            raise ValueError("word subtitle group tokenization must be 'words'")
+        if not self.lines:
+            raise ValueError("subtitle group must contain at least one line")
+        return self
+
+
+SubtitleGroup: TypeAlias = ExplicitSubtitleGroup | WordSubtitleGroup
+
+
+class SubtitleBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: float = Field(ge=0)
+    end: float = Field(ge=0)
+    blocks: list[SubtitleGroup]
+
+    @model_validator(mode="after")
+    def validate_block(self) -> "SubtitleBlock":
+        if self.end < self.start:
+            raise ValueError("subtitle block end must be >= start")
+        if not self.blocks:
+            raise ValueError("subtitle block must contain at least one subtitle group")
+        return self
+
+
+class ChunkMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tags: list[str] = Field(default_factory=list)
+    attrs: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChunkProvenance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_chunk_id: str | None = None
+    source_document: str | None = None
+    stage: str | None = None
+
+
+class CommonChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    speaker: str
+    start: float = Field(ge=0)
+    duration: float = Field(gt=0)
+    metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
+    subtitles: list[SubtitleBlock] = Field(default_factory=list)
+    provenance: ChunkProvenance | None = None
+
+    @model_validator(mode="after")
+    def validate_common_chunk(self) -> "CommonChunk":
+        for subtitle in self.subtitles:
+            if subtitle.start > self.duration or subtitle.end > self.duration:
+                raise ValueError("subtitle block extends beyond chunk duration")
+
+            for group in subtitle.blocks:
+                for line in group.lines:
+                    for t in line.time_indices:
+                        if t < subtitle.start or t > subtitle.end:
+                            raise ValueError(
+                                "subtitle time index must lie within its subtitle block"
+                            )
+
+        return self

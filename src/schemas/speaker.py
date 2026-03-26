@@ -57,6 +57,67 @@ class ClackTimbre(BaseModel):
     gain_db: float | None = None
 
 
+class RelativePitchMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    offset: float = 0.0
+    degree_scale: float = 0.0
+    octave_scale: float = 0.0
+    alter_scale: float = 0.0
+    clamp_min: float | None = None
+    clamp_max: float | None = None
+
+    @model_validator(mode="after")
+    def validate_clamp(self) -> "RelativePitchMapping":
+        if (
+            self.clamp_min is not None
+            and self.clamp_max is not None
+            and self.clamp_max < self.clamp_min
+        ):
+            raise ValueError("relative pitch mapping clamp_max must be >= clamp_min")
+        return self
+
+
+class PitchMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    shared_tension: RelativePitchMapping | None = None
+    left_tension: RelativePitchMapping | None = None
+    right_tension: RelativePitchMapping | None = None
+
+
+class SourceSideMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    medial_adduction: RelativePitchMapping | None = None
+    lateral_abduction: RelativePitchMapping | None = None
+
+
+class SourceControlMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    shared: SourceSideMapping | None = None
+    left: SourceSideMapping | None = None
+    right: SourceSideMapping | None = None
+
+
+class ClackClosureProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    speed_scale: float = Field(default=1.0, gt=0)
+    hardness_scale: float = Field(default=1.0, gt=0)
+    damping_scale: float = Field(default=1.0, gt=0)
+    contact_width_ms: float | None = Field(default=None, ge=0)
+
+
+class ClackProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    soft: ClackClosureProfile | None = None
+    hard: ClackClosureProfile | None = None
+    close: ClackClosureProfile | None = None
+
+
 class Speaker(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -68,6 +129,9 @@ class Speaker(BaseModel):
     characteristic_tune: CharacteristicTune | None = None
     whistle_timbre: WhistleTimbre | None = None
     clack_timbre: ClackTimbre | None = None
+    pitch_mapping: PitchMapping | None = None
+    source_control_mapping: SourceControlMapping | None = None
+    clack_profile: ClackProfile | None = None
 
 
 class SpeakerDefinitionsFileRef(BaseModel):

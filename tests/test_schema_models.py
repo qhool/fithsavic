@@ -35,6 +35,11 @@ def test_score_v2_fixture_validates_and_roundtrips():
     assert decoded.expression_context.constants["brightness_slope"] == pytest.approx(0.225)
     assert decoded.expression_context.signals["color_base"].evaluate(decoded.expression_context, t=0.0) == pytest.approx(0.4)
     assert decoded.speakers["S1"].characteristic_tune.anchor_points[-1].upper_midi == 67
+    assert decoded.speakers["S1"].pitch_mapping.shared_tension.degree_scale == pytest.approx(0.055)
+    assert decoded.speakers["S1"].source_control_mapping.shared.medial_adduction.offset == pytest.approx(0.72)
+    assert decoded.speakers["S1"].clack_profile.hard.speed_scale == pytest.approx(1.3)
+    assert decoded.chunks[0].metadata.tags == ["generated_from_score", "declarative"]
+    assert decoded.chunks[0].provenance.source_chunk_id == "dialogue-line-0"
 
 
 def test_score_v2_rejects_unknown_speaker():
@@ -91,6 +96,12 @@ def test_vocal_motor_fixture_validates_and_roundtrips():
     assert decoded.expression_context.signals["jaw_modulator"].evaluate(decoded.expression_context, t=0.0) == pytest.approx(0.0)
     assert decoded.chunks[0].channels.jaw.clacks[0].closure_drive == pytest.approx(0.95)
     assert decoded.model_dump(mode="json")["format"] == payload["format"]
+    assert decoded.speakers["S1"].pitch_mapping.shared_tension.octave_scale == pytest.approx(0.1)
+    assert decoded.speakers["S1"].source_control_mapping.shared.lateral_abduction.offset == pytest.approx(0.2)
+    assert decoded.speakers["S1"].clack_profile.soft.contact_width_ms == pytest.approx(11.5)
+    assert decoded.chunks[0].metadata.tags == ["translated_from_score"]
+    assert decoded.chunks[0].provenance.stage == "score_to_vocal_motor"
+    assert decoded.chunks[0].subtitles[0].blocks[0].name == "romanization"
 
 
 def test_vocal_motor_rejects_unsorted_piecewise_signal():
@@ -99,6 +110,14 @@ def test_vocal_motor_rejects_unsorted_piecewise_signal():
         [0.2, "0.30 + 0.08*sin(2*pi*1.5*t)"],
         [0.0, 0.3],
     ]
+
+    with pytest.raises(ValidationError):
+        VocalMotorControl.model_validate(payload)
+
+
+def test_vocal_motor_rejects_subtitle_block_past_chunk_end():
+    payload = copy.deepcopy(_load_fixture("vocal_motor_control_example.json"))
+    payload["chunks"][0]["subtitles"][0]["end"] = 0.9
 
     with pytest.raises(ValidationError):
         VocalMotorControl.model_validate(payload)

@@ -32,6 +32,18 @@ Primitive semantics, root inventories, and dictionary-style lexical references.
 
 Multi-phase plan for the new score-to-vocal-motor and vocal-motor-to-acoustic rendering pipeline.
 
+### [`Vocal-Motor-Field-Interpretation.md`](./Vocal-Motor-Field-Interpretation.md)
+
+Phase 0 working interpretation of the current vocal-motor schema and its likely extension points.
+
+### [`Shared-Chunk-Schema-Draft.md`](./Shared-Chunk-Schema-Draft.md)
+
+Draft of the common chunk definition to be shared by score and vocal motor.
+
+### [`Speaker-Simulation-Metadata-Draft.md`](./Speaker-Simulation-Metadata-Draft.md)
+
+Draft of the next speaker-schema additions for static simulation parameters.
+
 ### [`changes.md`](./changes.md)
 
 Patch notes and pending documentation changes to be applied across the structured docs.

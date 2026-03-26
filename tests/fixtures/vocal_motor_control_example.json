@@ -33,7 +33,51 @@
   "speakers": {
     "S1": {
       "id": "S1",
-      "name": "Adult"
+      "name": "Adult",
+      "pitch_mapping": {
+        "shared_tension": {
+          "offset": 0.5,
+          "degree_scale": 0.06,
+          "octave_scale": 0.1,
+          "alter_scale": 0.04,
+          "clamp_min": 0.15,
+          "clamp_max": 0.95
+        }
+      },
+      "source_control_mapping": {
+        "shared": {
+          "medial_adduction": {
+            "offset": 0.7,
+            "degree_scale": 0.012,
+            "octave_scale": 0.015,
+            "alter_scale": 0.0,
+            "clamp_min": 0.2,
+            "clamp_max": 0.99
+          },
+          "lateral_abduction": {
+            "offset": 0.2,
+            "degree_scale": -0.01,
+            "octave_scale": -0.015,
+            "alter_scale": 0.0,
+            "clamp_min": 0.01,
+            "clamp_max": 0.5
+          }
+        }
+      },
+      "clack_profile": {
+        "hard": {
+          "speed_scale": 1.25,
+          "hardness_scale": 1.35,
+          "damping_scale": 0.85,
+          "contact_width_ms": 7.0
+        },
+        "soft": {
+          "speed_scale": 0.95,
+          "hardness_scale": 0.7,
+          "damping_scale": 1.05,
+          "contact_width_ms": 11.5
+        }
+      }
     }
   },
   "chunks": [
@@ -42,6 +86,46 @@
       "speaker": "S1",
       "start": 0.0,
       "duration": 0.7,
+      "metadata": {
+        "tags": [
+          "translated_from_score"
+        ],
+        "attrs": {
+          "source_line": 0
+        }
+      },
+      "provenance": {
+        "source_chunk_id": "c1",
+        "source_document": "tests/fixtures/fither_score_v2_example.json",
+        "stage": "score_to_vocal_motor"
+      },
+      "subtitles": [
+        {
+          "start": 0.0,
+          "end": 0.7,
+          "blocks": [
+            {
+              "name": "romanization",
+              "description": "Transferred from score chunk",
+              "tokenization": "explicit",
+              "lines": [
+                {
+                  "text": "q>a",
+                  "token_spans": [
+                    {
+                      "start": 0,
+                      "end": 3
+                    }
+                  ],
+                  "time_indices": [
+                    0.0
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
       "channels": {
         "respiration": {
           "air_sac_pressure_drive": 0.55,
