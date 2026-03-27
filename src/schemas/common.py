@@ -49,7 +49,7 @@ def _coerce_sympy_expr(value: Any) -> sp.Expr:
     raise TypeError(f"cannot convert {value!r} to a SymPy expression")
 
 
-class SignalSegment(BaseModel):
+class SignalSegmentData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start: float = Field(ge=0)
@@ -69,14 +69,14 @@ class SignalSegment(BaseModel):
         return [self.start, self.value]
 
 
-SignalRoot: TypeAlias = Piece | list[SignalSegment]
+SignalRoot: TypeAlias = Piece | list[SignalSegmentData]
 
 
-class Signal(RootModel[SignalRoot]):
+class SignalData(RootModel[SignalRoot]):
     root: SignalRoot
 
     @model_validator(mode="after")
-    def validate_signal(self) -> "Signal":
+    def validate_signal(self) -> "SignalData":
         if not isinstance(self.root, list):
             return self
 
@@ -100,7 +100,7 @@ class Signal(RootModel[SignalRoot]):
         return isinstance(self.root, list)
 
     @property
-    def segments(self) -> list[SignalSegment]:
+    def segments(self) -> list[SignalSegmentData]:
         if not isinstance(self.root, list):
             raise TypeError("scalar signal does not have segments")
         return self.root
@@ -114,7 +114,7 @@ class Signal(RootModel[SignalRoot]):
     def _piece_to_sympy(
         self,
         piece: Piece,
-        context: ExpressionContext,
+        context: ExpressionContextData,
         *,
         end: float | None,
         signal_stack: tuple[str, ...],
@@ -125,12 +125,12 @@ class Signal(RootModel[SignalRoot]):
 
     def to_sympy(
         self,
-        context: ExpressionContext | None = None,
+        context: ExpressionContextData | None = None,
         *,
         end: float | None = None,
         signal_stack: tuple[str, ...] = (),
     ) -> sp.Expr:
-        context = context or ExpressionContext()
+        context = context or ExpressionContextData()
 
         if not self.is_piecewise:
             return sp.piecewise_fold(
@@ -163,7 +163,7 @@ class Signal(RootModel[SignalRoot]):
 
     def evaluate(
         self,
-        context: ExpressionContext | None = None,
+        context: ExpressionContextData | None = None,
         *,
         t: float,
     ) -> float:
@@ -175,21 +175,21 @@ class Signal(RootModel[SignalRoot]):
         return float(realized)
 
 
-class FunctionDef(BaseModel):
+class FunctionDefData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     args: list[str]
     expr: str
 
     @model_validator(mode="after")
-    def validate_args(self) -> "FunctionDef":
+    def validate_args(self) -> "FunctionDefData":
         if len(set(self.args)) != len(self.args):
             raise ValueError("function args must be unique")
         return self
 
     def to_sympy(
         self,
-        context: ExpressionContext,
+        context: ExpressionContextData,
         arguments: tuple[Any, ...],
         *,
         end: float | None = None,
@@ -212,17 +212,17 @@ class FunctionDef(BaseModel):
         )
 
 
-class ExpressionContext(BaseModel):
+class ExpressionContextData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expression_language: str = "fvmath-1"
     constants: dict[str, float] = Field(default_factory=dict)
     variables: dict[str, float] = Field(default_factory=dict)
-    functions: dict[str, FunctionDef] = Field(default_factory=dict)
-    signals: dict[str, Signal] = Field(default_factory=dict)
+    functions: dict[str, FunctionDefData] = Field(default_factory=dict)
+    signals: dict[str, SignalData] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def validate_language(self) -> "ExpressionContext":
+    def validate_language(self) -> "ExpressionContextData":
         if self.expression_language != "fvmath-1":
             raise ValueError("expression_context.expression_language must be 'fvmath-1'")
         return self
@@ -363,28 +363,28 @@ class ExpressionContext(BaseModel):
         return sp.piecewise_fold(parsed)
 
 
-class TokenSpan(BaseModel):
+class TokenSpanData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start: int = Field(ge=0)
     end: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def validate_span(self) -> "TokenSpan":
+    def validate_span(self) -> "TokenSpanData":
         if self.end < self.start:
             raise ValueError("token span end must be >= start")
         return self
 
 
-class ExplicitTokenizedLine(BaseModel):
+class ExplicitTokenizedLineData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str
-    token_spans: list[TokenSpan]
+    token_spans: list[TokenSpanData]
     time_indices: list[float]
 
     @model_validator(mode="after")
-    def validate_line(self) -> "ExplicitTokenizedLine":
+    def validate_line(self) -> "ExplicitTokenizedLineData":
         if not self.text:
             raise ValueError("text must not be empty")
         if not self.token_spans:
@@ -412,14 +412,14 @@ class ExplicitTokenizedLine(BaseModel):
         return self
 
 
-class WordTokenizedLine(BaseModel):
+class WordTokenizedLineData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str
     time_indices: list[float]
 
     @model_validator(mode="after")
-    def validate_line(self) -> "WordTokenizedLine":
+    def validate_line(self) -> "WordTokenizedLineData":
         if not self.text:
             raise ValueError("text must not be empty")
 
@@ -438,16 +438,16 @@ class WordTokenizedLine(BaseModel):
         return self
 
 
-class ExplicitSubtitleGroup(BaseModel):
+class ExplicitSubtitleGroupData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
     description: str | None = None
     tokenization: str = "explicit"
-    lines: list[ExplicitTokenizedLine]
+    lines: list[ExplicitTokenizedLineData]
 
     @model_validator(mode="after")
-    def validate_group(self) -> "ExplicitSubtitleGroup":
+    def validate_group(self) -> "ExplicitSubtitleGroupData":
         if self.tokenization != "explicit":
             raise ValueError("explicit subtitle group tokenization must be 'explicit'")
         if not self.lines:
@@ -455,16 +455,16 @@ class ExplicitSubtitleGroup(BaseModel):
         return self
 
 
-class WordSubtitleGroup(BaseModel):
+class WordSubtitleGroupData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
     description: str | None = None
     tokenization: str = "words"
-    lines: list[WordTokenizedLine]
+    lines: list[WordTokenizedLineData]
 
     @model_validator(mode="after")
-    def validate_group(self) -> "WordSubtitleGroup":
+    def validate_group(self) -> "WordSubtitleGroupData":
         if self.tokenization != "words":
             raise ValueError("word subtitle group tokenization must be 'words'")
         if not self.lines:
@@ -472,18 +472,18 @@ class WordSubtitleGroup(BaseModel):
         return self
 
 
-SubtitleGroup: TypeAlias = ExplicitSubtitleGroup | WordSubtitleGroup
+SubtitleGroupData: TypeAlias = ExplicitSubtitleGroupData | WordSubtitleGroupData
 
 
-class SubtitleBlock(BaseModel):
+class SubtitleBlockData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start: float = Field(ge=0)
     end: float = Field(ge=0)
-    blocks: list[SubtitleGroup]
+    blocks: list[SubtitleGroupData]
 
     @model_validator(mode="after")
-    def validate_block(self) -> "SubtitleBlock":
+    def validate_block(self) -> "SubtitleBlockData":
         if self.end < self.start:
             raise ValueError("subtitle block end must be >= start")
         if not self.blocks:
@@ -491,14 +491,14 @@ class SubtitleBlock(BaseModel):
         return self
 
 
-class ChunkMetadata(BaseModel):
+class ChunkMetadataData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tags: list[str] = Field(default_factory=list)
     attrs: dict[str, Any] = Field(default_factory=dict)
 
 
-class ChunkProvenance(BaseModel):
+class ChunkProvenanceData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_chunk_id: str | None = None
@@ -506,19 +506,19 @@ class ChunkProvenance(BaseModel):
     stage: str | None = None
 
 
-class CommonChunk(BaseModel):
+class CommonChunkData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
     speaker: str
     start: float = Field(ge=0)
     duration: float = Field(gt=0)
-    metadata: ChunkMetadata = Field(default_factory=ChunkMetadata)
-    subtitles: list[SubtitleBlock] = Field(default_factory=list)
-    provenance: ChunkProvenance | None = None
+    metadata: ChunkMetadataData = Field(default_factory=ChunkMetadataData)
+    subtitles: list[SubtitleBlockData] = Field(default_factory=list)
+    provenance: ChunkProvenanceData | None = None
 
     @model_validator(mode="after")
-    def validate_common_chunk(self) -> "CommonChunk":
+    def validate_common_chunk(self) -> "CommonChunkData":
         for subtitle in self.subtitles:
             if subtitle.start > self.duration or subtitle.end > self.duration:
                 raise ValueError("subtitle block extends beyond chunk duration")

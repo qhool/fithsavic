@@ -11,8 +11,7 @@ from typing import Dict, List, Tuple
 
 import mido
 
-from src.schemas.score import EqualScale, FitherScoreV2, NoteEvent, RatioScale
-from src.schemas.speaker import Speaker, inline_speakers
+from src.speech_models import EqualScale, NoteEvent, RatioScale, Score, Speaker, SpeakerFileRef
 
 MIDI_TICKS_PER_SECOND = 1000
 
@@ -154,24 +153,23 @@ def _speaker_lower_channel(channel_1_based: int | None) -> int:
     return max(0, min(15, channel))
 
 
-def _inline_speakers_or_raise(score: FitherScoreV2) -> dict[str, Speaker]:
-    speakers = inline_speakers(score.speakers)
-    if speakers is None:
+def _inline_speakers_or_raise(score: Score) -> dict[str, Speaker]:
+    if isinstance(score.speakers, SpeakerFileRef):
         raise ValueError("rendering requires inline speaker metadata; external speaker references are not resolved here")
-    return speakers
+    return score.speakers
 
 
-def _score_tempo_bpm(score: FitherScoreV2) -> float:
+def _score_tempo_bpm(score: Score) -> float:
     del score
     return 60.0
 
 
-def _score_ticks_per_beat(score: FitherScoreV2) -> int:
+def _score_ticks_per_beat(score: Score) -> int:
     del score
     return MIDI_TICKS_PER_SECOND
 
 
-def _seconds_to_midi_ticks(score: FitherScoreV2, seconds: float) -> int:
+def _seconds_to_midi_ticks(score: Score, seconds: float) -> int:
     del score
     return int(round(seconds * MIDI_TICKS_PER_SECOND))
 
@@ -180,7 +178,7 @@ def _scale_period_semitones(scale: EqualScale | RatioScale) -> float:
     return 12.0 * math.log2(scale.period_ratio)
 
 
-def _relative_pitch_to_midi_float(score: FitherScoreV2, speaker: Speaker, pitch) -> float:
+def _relative_pitch_to_midi_float(score: Score, speaker: Speaker, pitch) -> float:
     scale = score.global_.scale
     base_register = speaker.base_register_midi or 72
     if isinstance(scale, EqualScale):
@@ -198,7 +196,12 @@ def _relative_pitch_to_midi_float(score: FitherScoreV2, speaker: Speaker, pitch)
     return base_register + offset
 
 
-def _note_to_midi(score: FitherScoreV2, speaker: Speaker, note: NoteEvent, bend_range: int) -> tuple[int, int]:
+def _note_to_midi(
+    score: Score,
+    speaker: Speaker,
+    note: NoteEvent,
+    bend_range: int,
+) -> tuple[int, int]:
     midi_float = _relative_pitch_to_midi_float(score, speaker, note.pitch)
     midi_note = max(0, min(127, int(round(midi_float))))
     bend = _pitchwheel_from_semitone_offset(midi_float - midi_note, bend_range)
@@ -206,7 +209,7 @@ def _note_to_midi(score: FitherScoreV2, speaker: Speaker, note: NoteEvent, bend_
 
 
 def _collect_speaker_events(
-    score: FitherScoreV2,
+    score: Score,
     bend_range: int,
 ) -> tuple[
     dict[str, List[Tuple[int, mido.Message]]],
@@ -264,7 +267,7 @@ def _collect_speaker_events(
     return high_events, low_events, clack_events
 
 
-def write_score_to_midi(score: FitherScoreV2, midi_path: str | Path) -> Path:
+def write_score_to_midi(score: Score, midi_path: str | Path) -> Path:
     speakers = _inline_speakers_or_raise(score)
     midi_path = Path(midi_path)
     midi_path.parent.mkdir(parents=True, exist_ok=True)
@@ -327,7 +330,7 @@ def write_score_to_midi(score: FitherScoreV2, midi_path: str | Path) -> Path:
 
 
 def write_score_tracks_to_wav(
-    score: FitherScoreV2, tracks_dir: str | Path, options: AudioRenderOptions
+    score: Score, tracks_dir: str | Path, options: AudioRenderOptions
 ) -> List[Path]:
     speakers = _inline_speakers_or_raise(score)
     tracks_dir = Path(tracks_dir)

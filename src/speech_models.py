@@ -1,0 +1,674 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+import sympy as sp
+from sympy.parsing.sympy_parser import parse_expr
+
+from src.schemas.common import (
+    ChunkMetadataData,
+    ChunkProvenanceData,
+    CommonChunkData,
+    ExplicitSubtitleGroupData,
+    ExplicitTokenizedLineData,
+    ExpressionContextData,
+    SignalData,
+    SignalSegmentData,
+    SubtitleBlockData,
+    SYMPY_BUILTINS,
+    SYMPY_GLOBALS,
+    TIME_SYMBOL,
+    TokenSpanData,
+    WordSubtitleGroupData,
+    WordTokenizedLineData,
+)
+from src.schemas.score import (
+    ChunkData,
+    ClackEventData as ScoreClackEventData,
+    ClackTypeData,
+    EqualScaleData,
+    ExpressionChannel,
+    ExpressionCurveData,
+    FitherScoreV2Data,
+    NeutralReferenceData,
+    NoteEventData,
+    OrnamentData,
+    OrnamentKindData,
+    PitchBasisData,
+    RatioScaleData,
+    RatioStepData,
+    RelativePitchRefData,
+    ScoreGlobalData,
+)
+from src.schemas.speaker import (
+    CharacteristicTuneData,
+    ClackClosureProfileData,
+    ClackProfileData,
+    ClackTimbreData,
+    PitchMappingData,
+    RelativePitchMappingData,
+    SourceControlMappingData,
+    SourceSideMappingData,
+    SpeakerData,
+    SpeakerDefinitionsData,
+    SpeakerDefinitionsFileRefData,
+    TuneAnchorPointData,
+    WhistleTimbreData,
+    inline_speakers,
+)
+from src.schemas.vocal_motor import (
+    ChannelsData,
+    ClackEventData as VocalMotorClackEventData,
+    JawData,
+    MetaData,
+    RespirationData,
+    SyrinxSideData,
+    TongueData,
+    UpperTractData,
+    VocalMotorChunkData,
+    VocalMotorControlData,
+)
+
+TokenSpan = TokenSpanData
+ExplicitTokenizedLine = ExplicitTokenizedLineData
+WordTokenizedLine = WordTokenizedLineData
+ExplicitSubtitleGroup = ExplicitSubtitleGroupData
+WordSubtitleGroup = WordSubtitleGroupData
+SubtitleBlock = SubtitleBlockData
+ChunkMetadata = ChunkMetadataData
+ChunkProvenance = ChunkProvenanceData
+
+PitchBasis = PitchBasisData
+RelativePitchRef = RelativePitchRefData
+RatioStep = RatioStepData
+EqualScale = EqualScaleData
+RatioScale = RatioScaleData
+NeutralReference = NeutralReferenceData
+OrnamentKind = OrnamentKindData
+Ornament = OrnamentData
+NoteEvent = NoteEventData
+ClackType = ClackTypeData
+ClackEvent = ScoreClackEventData
+ScoreGlobal = ScoreGlobalData
+
+TuneAnchorPoint = TuneAnchorPointData
+CharacteristicTune = CharacteristicTuneData
+WhistleTimbre = WhistleTimbreData
+ClackTimbre = ClackTimbreData
+RelativePitchMapping = RelativePitchMappingData
+PitchMapping = PitchMappingData
+SourceSideMapping = SourceSideMappingData
+SourceControlMapping = SourceControlMappingData
+ClackClosureProfile = ClackClosureProfileData
+ClackProfile = ClackProfileData
+SpeakerFileRef = SpeakerDefinitionsFileRefData
+
+VocalMotorClackEvent = VocalMotorClackEventData
+Meta = MetaData
+
+
+def _parse_raw_expression(expr: str) -> sp.Expr:
+    return parse_expr(
+        expr,
+        local_dict={**SYMPY_BUILTINS, "t": TIME_SYMBOL},
+        global_dict=SYMPY_GLOBALS,
+    )
+
+
+def _expr_equal(left: sp.Expr, right: sp.Expr) -> bool:
+    try:
+        return bool(sp.simplify(left - right) == 0)
+    except Exception:
+        return sp.sstr(left) == sp.sstr(right)
+
+
+def _expr_to_piece(expr: sp.Expr) -> float | str:
+    simplified = sp.simplify(expr)
+    if simplified.free_symbols:
+        return sp.sstr(simplified)
+    if simplified.is_number:
+        return float(simplified)
+    return sp.sstr(simplified)
+
+
+@dataclass
+class Signal:
+    expr: sp.Expr | None = None
+    segments: list[tuple[float, sp.Expr]] | None = None
+
+    @classmethod
+    def constant(cls, value: float | int) -> "Signal":
+        return cls(expr=sp.Float(float(value)))
+
+    @classmethod
+    def reference(cls, name: str) -> "Signal":
+        return cls(expr=sp.Symbol(name, real=True))
+
+    @classmethod
+    def from_expr(cls, expr: sp.Expr | float | int) -> "Signal":
+        if isinstance(expr, (float, int)) and not isinstance(expr, bool):
+            return cls.constant(float(expr))
+        return cls(expr=sp.sympify(expr))
+
+    @classmethod
+    def from_schema(
+        cls,
+        signal: SignalData,
+        *,
+        context: ExpressionContextData | None = None,
+    ) -> "Signal":
+        context = context or ExpressionContextData()
+        if not signal.is_piecewise:
+            if isinstance(signal.root, str):
+                return cls(expr=context.parse_expression(signal.root))
+            return cls.constant(float(signal.root))
+
+        segments: list[tuple[float, sp.Expr]] = []
+        for segment in signal.segments:
+            if isinstance(segment.value, str):
+                expr = context.parse_expression(segment.value)
+            else:
+                expr = sp.Float(float(segment.value))
+            segments.append((segment.start, expr))
+        return cls(segments=segments)
+
+    @classmethod
+    def piecewise_constant(
+        cls,
+        segments: list[tuple[float, float | int | sp.Expr]],
+    ) -> "Signal":
+        return cls(
+            segments=[
+                (start, sp.Float(float(value)) if isinstance(value, (float, int)) and not isinstance(value, bool) else sp.sympify(value))
+                for start, value in segments
+            ]
+        )
+
+    def copy(self) -> "Signal":
+        return Signal(
+            expr=self.expr,
+            segments=None if self.segments is None else list(self.segments),
+        )
+
+    @property
+    def is_piecewise(self) -> bool:
+        return self.segments is not None
+
+    def _expr_at(self, t: float) -> sp.Expr:
+        if self.segments is None:
+            if self.expr is None:
+                raise ValueError("symbolic signal has no expression")
+            return self.expr
+
+        active = self.segments[0][1]
+        for start, expr in self.segments:
+            if start <= t:
+                active = expr
+            else:
+                break
+        return active
+
+    def _segment_boundaries(self) -> list[float]:
+        if self.segments is None:
+            return [0.0]
+        return [start for start, _ in self.segments]
+
+    def _combine(
+        self,
+        other: "Signal | float | int | sp.Expr",
+        op: Callable[[sp.Expr, sp.Expr], sp.Expr],
+    ) -> "Signal":
+        other_signal = other if isinstance(other, Signal) else Signal.from_expr(other)
+
+        if self.segments is None and other_signal.segments is None:
+            return Signal(expr=sp.simplify(op(self.expr, other_signal.expr)))
+
+        boundaries = sorted(set(self._segment_boundaries() + other_signal._segment_boundaries()))
+        combined: list[tuple[float, sp.Expr]] = []
+        for boundary in boundaries:
+            expr = sp.simplify(op(self._expr_at(boundary), other_signal._expr_at(boundary)))
+            if combined and _expr_equal(combined[-1][1], expr):
+                continue
+            combined.append((boundary, expr))
+        return Signal(segments=combined)
+
+    def apply(self, fn: Callable[[sp.Expr], sp.Expr]) -> "Signal":
+        if self.segments is None:
+            return Signal(expr=sp.simplify(fn(self.expr)))
+        return Signal(
+            segments=[(start, sp.simplify(fn(expr))) for start, expr in self.segments]
+        )
+
+    def clamp(self, minimum: float = 0.0, maximum: float = 1.0) -> "Signal":
+        lower = sp.Float(float(minimum))
+        upper = sp.Float(float(maximum))
+        return self.apply(lambda expr: sp.Min(upper, sp.Max(lower, expr)))
+
+    def evaluate(self, _context: ExpressionContext | ExpressionContextData | None = None, *, t: float) -> float:
+        if _context is not None:
+            context_schema = _context.to_schema() if isinstance(_context, ExpressionContext) else _context
+            return self.to_schema().evaluate(context_schema, t=t)
+        expr = self._expr_at(t)
+        realized = sp.N(expr.subs(TIME_SYMBOL, sp.Float(float(t))))
+        return float(realized)
+
+    def to_schema(self) -> SignalData:
+        if self.segments is None:
+            return SignalData.model_validate(_expr_to_piece(self.expr))
+        return SignalData.model_validate(
+            [
+                SignalSegmentData(start=start, value=_expr_to_piece(expr))
+                for start, expr in self.segments
+            ]
+        )
+
+    def __add__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return self._combine(other, lambda left, right: left + right)
+
+    def __radd__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return self.__add__(other)
+
+    def __sub__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return self._combine(other, lambda left, right: left - right)
+
+    def __rsub__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return Signal.from_expr(other)._combine(self, lambda left, right: left - right)
+
+    def __mul__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return self._combine(other, lambda left, right: left * right)
+
+    def __rmul__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return self.__mul__(other)
+
+    def __truediv__(self, other: "Signal | float | int | sp.Expr") -> "Signal":
+        return self._combine(other, lambda left, right: left / right)
+
+    def __neg__(self) -> "Signal":
+        return self.apply(lambda expr: -expr)
+
+
+@dataclass
+class ExpressionContext:
+    schema: ExpressionContextData = field(default_factory=ExpressionContextData)
+    signals: dict[str, Signal] = field(default_factory=dict)
+
+    @classmethod
+    def from_schema(cls, schema: ExpressionContextData) -> "ExpressionContext":
+        context = cls(schema=schema.model_copy(deep=True))
+        for name, signal in schema.signals.items():
+            context.signals[name] = Signal.from_schema(signal, context=schema)
+        return context
+
+    def add_signal(self, name: str, signal: Signal) -> Signal:
+        self.signals[name] = signal
+        return Signal.reference(name)
+
+    def parse_expression(self, expr: str) -> sp.Expr:
+        return self.schema.parse_expression(expr)
+
+    def to_schema(self) -> ExpressionContextData:
+        schema = self.schema.model_copy(deep=True)
+        schema.signals = {
+            name: signal.to_schema()
+            for name, signal in self.signals.items()
+        }
+        return schema
+
+
+@dataclass
+class Speaker:
+    schema: SpeakerData
+
+    @classmethod
+    def from_schema(cls, speaker: SpeakerData) -> "Speaker":
+        return cls(schema=speaker.model_copy(deep=True))
+
+    @classmethod
+    def create(cls, **kwargs) -> "Speaker":
+        return cls.from_schema(SpeakerData(**kwargs))
+
+    def to_schema(self) -> SpeakerData:
+        return self.schema.model_copy(deep=True)
+
+    @property
+    def id(self) -> str:
+        return self.schema.id
+
+    @id.setter
+    def id(self, value: str) -> None:
+        self.schema.id = value
+
+    @property
+    def name(self) -> str | None:
+        return self.schema.name
+
+    @name.setter
+    def name(self, value: str | None) -> None:
+        self.schema.name = value
+
+    @property
+    def channel(self) -> int | None:
+        return self.schema.channel
+
+    @channel.setter
+    def channel(self, value: int | None) -> None:
+        self.schema.channel = value
+
+    @property
+    def instrument(self) -> str | None:
+        return self.schema.instrument
+
+    @instrument.setter
+    def instrument(self, value: str | None) -> None:
+        self.schema.instrument = value
+
+    @property
+    def base_register_midi(self) -> int | None:
+        return self.schema.base_register_midi
+
+    @base_register_midi.setter
+    def base_register_midi(self, value: int | None) -> None:
+        self.schema.base_register_midi = value
+
+    @property
+    def characteristic_tune(self) -> CharacteristicTune | None:
+        return self.schema.characteristic_tune
+
+    @characteristic_tune.setter
+    def characteristic_tune(self, value: CharacteristicTune | None) -> None:
+        self.schema.characteristic_tune = value
+
+    @property
+    def whistle_timbre(self) -> WhistleTimbre | None:
+        return self.schema.whistle_timbre
+
+    @whistle_timbre.setter
+    def whistle_timbre(self, value: WhistleTimbre | None) -> None:
+        self.schema.whistle_timbre = value
+
+    @property
+    def clack_timbre(self) -> ClackTimbre | None:
+        return self.schema.clack_timbre
+
+    @clack_timbre.setter
+    def clack_timbre(self, value: ClackTimbre | None) -> None:
+        self.schema.clack_timbre = value
+
+    @property
+    def pitch_mapping(self) -> PitchMapping | None:
+        return self.schema.pitch_mapping
+
+    @pitch_mapping.setter
+    def pitch_mapping(self, value: PitchMapping | None) -> None:
+        self.schema.pitch_mapping = value
+
+    @property
+    def source_control_mapping(self) -> SourceControlMapping | None:
+        return self.schema.source_control_mapping
+
+    @source_control_mapping.setter
+    def source_control_mapping(self, value: SourceControlMapping | None) -> None:
+        self.schema.source_control_mapping = value
+
+    @property
+    def clack_profile(self) -> ClackProfile | None:
+        return self.schema.clack_profile
+
+    @clack_profile.setter
+    def clack_profile(self, value: ClackProfile | None) -> None:
+        self.schema.clack_profile = value
+
+
+@dataclass
+class ExpressionCurve:
+    channel: str
+    signal: Signal
+
+    @classmethod
+    def from_schema(
+        cls,
+        curve: ExpressionCurveData,
+        *,
+        context: ExpressionContextData,
+    ) -> "ExpressionCurve":
+        return cls(channel=curve.channel.value, signal=Signal.from_schema(curve.signal, context=context))
+
+    def to_schema(self) -> ExpressionCurveData:
+        return ExpressionCurveData(channel=self.channel, signal=self.signal.to_schema())
+
+
+@dataclass
+class ScoreChunk:
+    id: str
+    speaker: str
+    start: float
+    duration: float
+    metadata: ChunkMetadataData
+    subtitles: list[SubtitleBlockData]
+    provenance: ChunkProvenanceData | None
+    upper_notes: list[NoteEventData]
+    lower_notes: list[NoteEventData]
+    clacks: list[ScoreClackEventData]
+    expression: list[ExpressionCurve]
+
+    @classmethod
+    def from_schema(
+        cls,
+        chunk: ChunkData,
+        *,
+        context: ExpressionContextData,
+    ) -> "ScoreChunk":
+        return cls(
+            id=chunk.id,
+            speaker=chunk.speaker,
+            start=chunk.start,
+            duration=chunk.duration,
+            metadata=chunk.metadata.model_copy(deep=True),
+            subtitles=[subtitle.model_copy(deep=True) for subtitle in chunk.subtitles],
+            provenance=chunk.provenance.model_copy(deep=True) if chunk.provenance is not None else None,
+            upper_notes=[note.model_copy(deep=True) for note in chunk.upper_notes],
+            lower_notes=[note.model_copy(deep=True) for note in chunk.lower_notes],
+            clacks=[clack.model_copy(deep=True) for clack in chunk.clacks],
+            expression=[ExpressionCurve.from_schema(curve, context=context) for curve in chunk.expression],
+        )
+
+    def to_schema(self) -> ChunkData:
+        return ChunkData(
+            id=self.id,
+            speaker=self.speaker,
+            start=self.start,
+            duration=self.duration,
+            metadata=self.metadata.model_copy(deep=True),
+            subtitles=[subtitle.model_copy(deep=True) for subtitle in self.subtitles],
+            provenance=self.provenance.model_copy(deep=True) if self.provenance is not None else None,
+            upper_notes=[note.model_copy(deep=True) for note in self.upper_notes],
+            lower_notes=[note.model_copy(deep=True) for note in self.lower_notes],
+            clacks=[clack.model_copy(deep=True) for clack in self.clacks],
+            expression=[curve.to_schema() for curve in self.expression],
+        )
+
+
+@dataclass
+class Score:
+    global_: ScoreGlobalData
+    expression_context: ExpressionContext
+    speakers: dict[str, Speaker] | SpeakerDefinitionsFileRefData
+    chunks: list[ScoreChunk]
+
+    @property
+    def format(self) -> str:
+        return "fither-score-v2"
+
+    @classmethod
+    def from_schema(cls, score: FitherScoreV2Data) -> "Score":
+        expression_context = ExpressionContext.from_schema(score.expression_context)
+        inline = inline_speakers(score.speakers)
+        speakers = (
+            {speaker_id: Speaker.from_schema(speaker) for speaker_id, speaker in inline.items()}
+            if inline is not None
+            else score.speakers.model_copy(deep=True)
+        )
+        return cls(
+            global_=score.global_.model_copy(deep=True),
+            expression_context=expression_context,
+            speakers=speakers,
+            chunks=[ScoreChunk.from_schema(chunk, context=score.expression_context) for chunk in score.chunks],
+        )
+
+    def to_schema(self) -> FitherScoreV2Data:
+        speaker_defs: SpeakerDefinitionsData
+        if isinstance(self.speakers, SpeakerDefinitionsFileRefData):
+            speaker_defs = self.speakers.model_copy(deep=True)
+        else:
+            speaker_defs = {speaker_id: speaker.to_schema() for speaker_id, speaker in self.speakers.items()}
+        return FitherScoreV2Data(
+            global_=self.global_.model_copy(deep=True),
+            expression_context=self.expression_context.to_schema(),
+            speakers=speaker_defs,
+            chunks=[chunk.to_schema() for chunk in self.chunks],
+        )
+
+    def to_json(self, *, indent: int | None = None) -> str:
+        return self.to_schema().to_json(indent=indent)
+
+
+@dataclass
+class Respiration:
+    air_sac_pressure_drive: Signal
+    expiratory_drive: Signal
+    inspiratory_brake: Signal
+
+    def to_schema(self) -> RespirationData:
+        return RespirationData(
+            air_sac_pressure_drive=self.air_sac_pressure_drive.to_schema(),
+            expiratory_drive=self.expiratory_drive.to_schema(),
+            inspiratory_brake=self.inspiratory_brake.to_schema(),
+        )
+
+
+@dataclass
+class SyrinxSide:
+    labial_tension: Signal
+    medial_adduction: Signal
+    lateral_abduction: Signal
+
+    def to_schema(self) -> SyrinxSideData:
+        return SyrinxSideData(
+            labial_tension=self.labial_tension.to_schema(),
+            medial_adduction=self.medial_adduction.to_schema(),
+            lateral_abduction=self.lateral_abduction.to_schema(),
+        )
+
+
+@dataclass
+class UpperTract:
+    laryngeal_aperture: Signal
+
+    def to_schema(self) -> UpperTractData:
+        return UpperTractData(laryngeal_aperture=self.laryngeal_aperture.to_schema())
+
+
+@dataclass
+class Tongue:
+    protraction: Signal
+    retraction: Signal
+    elevation: Signal
+    depression: Signal
+    arching: Signal
+    tip_constriction: Signal
+
+    def to_schema(self) -> TongueData:
+        return TongueData(
+            protraction=self.protraction.to_schema(),
+            retraction=self.retraction.to_schema(),
+            elevation=self.elevation.to_schema(),
+            depression=self.depression.to_schema(),
+            arching=self.arching.to_schema(),
+            tip_constriction=self.tip_constriction.to_schema(),
+        )
+
+
+@dataclass
+class Jaw:
+    position: Signal
+    clacks: list[VocalMotorClackEventData]
+
+    def to_schema(self) -> JawData:
+        return JawData(
+            position=self.position.to_schema(),
+            clacks=[clack.model_copy(deep=True) for clack in self.clacks],
+        )
+
+
+@dataclass
+class Channels:
+    respiration: Respiration
+    syrinx_left: SyrinxSide
+    syrinx_right: SyrinxSide
+    upper_tract: UpperTract
+    tongue: Tongue
+    jaw: Jaw
+
+    def to_schema(self) -> ChannelsData:
+        return ChannelsData(
+            respiration=self.respiration.to_schema(),
+            syrinx_left=self.syrinx_left.to_schema(),
+            syrinx_right=self.syrinx_right.to_schema(),
+            upper_tract=self.upper_tract.to_schema(),
+            tongue=self.tongue.to_schema(),
+            jaw=self.jaw.to_schema(),
+        )
+
+
+@dataclass
+class VocalMotorChunk:
+    id: str
+    speaker: str
+    start: float
+    duration: float
+    metadata: ChunkMetadataData
+    subtitles: list[SubtitleBlockData]
+    provenance: ChunkProvenanceData | None
+    channels: Channels
+
+    def to_schema(self) -> VocalMotorChunkData:
+        return VocalMotorChunkData(
+            id=self.id,
+            speaker=self.speaker,
+            start=self.start,
+            duration=self.duration,
+            metadata=self.metadata.model_copy(deep=True),
+            subtitles=[subtitle.model_copy(deep=True) for subtitle in self.subtitles],
+            provenance=self.provenance.model_copy(deep=True) if self.provenance is not None else None,
+            channels=self.channels.to_schema(),
+        )
+
+
+@dataclass
+class VocalMotor:
+    meta: MetaData
+    expression_context: ExpressionContext
+    speakers: dict[str, Speaker] | SpeakerDefinitionsFileRefData | None
+    chunks: list[VocalMotorChunk]
+
+    @property
+    def format(self) -> str:
+        return "fither-vocal-motor-control-v1"
+
+    def to_schema(self) -> VocalMotorControlData:
+        if self.speakers is None:
+            speaker_defs = None
+        elif isinstance(self.speakers, SpeakerDefinitionsFileRefData):
+            speaker_defs = self.speakers.model_copy(deep=True)
+        else:
+            speaker_defs = {speaker_id: speaker.to_schema() for speaker_id, speaker in self.speakers.items()}
+        return VocalMotorControlData(
+            meta=self.meta.model_copy(deep=True),
+            expression_context=self.expression_context.to_schema(),
+            speakers=speaker_defs,
+            chunks=[chunk.to_schema() for chunk in self.chunks],
+        )
+
+    def to_json(self, *, indent: int | None = None) -> str:
+        return self.to_schema().model_dump_json(indent=indent)

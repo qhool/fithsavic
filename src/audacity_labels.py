@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 
-from src.schemas.score import ExplicitSubtitleGroup, FitherScoreV2
+from src.speech_models import ExplicitSubtitleGroup, Score
 
 
 def _line(start_s: float, end_s: float, label: str) -> str:
@@ -19,7 +19,7 @@ def _romanization_group(chunk) -> ExplicitSubtitleGroup | None:
 
 
 def labels_from_score(
-    score: FitherScoreV2,
+    score: Score,
     *,
     include_words: bool = True,
     include_syllables: bool = False,
@@ -63,7 +63,7 @@ def labels_from_score(
 
 
 def write_audacity_labels(
-    score: FitherScoreV2,
+    score: Score,
     path: str | Path,
     *,
     include_words: bool = True,

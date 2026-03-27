@@ -4,19 +4,19 @@ from dataclasses import dataclass
 import random
 from typing import Sequence
 
-from src.schemas.score import (
-    Chunk,
+from src.speech_models import (
+    CharacteristicTune,
+    ChunkMetadata,
     ClackEvent,
+    ClackTimbre,
     ClackType,
     EqualScale,
-    FitherScoreV2,
+    ExpressionContext,
     NoteEvent,
     RelativePitchRef,
+    Score,
+    ScoreChunk,
     ScoreGlobal,
-)
-from src.schemas.speaker import (
-    CharacteristicTune,
-    ClackTimbre,
     Speaker,
     TuneAnchorPoint,
     WhistleTimbre,
@@ -140,7 +140,7 @@ def build_melody_variant_score(
     variant_count: int = 6,
     seed: int | None = None,
     options: MelodyRenderOptions | None = None,
-) -> FitherScoreV2:
+) -> Score:
     options = options or MelodyRenderOptions()
     note_gap_units = options.note_gap_ticks / options.ticks_per_beat
     scale_notes = _scale_notes(
@@ -171,7 +171,7 @@ def build_melody_variant_score(
             )
         )
 
-    speaker = Speaker(
+    speaker = Speaker.create(
         id=options.speaker_id,
         name=options.speaker_name,
         channel=options.channel,
@@ -182,7 +182,7 @@ def build_melody_variant_score(
         clack_timbre=ClackTimbre(instrument="woodblock", hard_midi=76, soft_midi=77, gain_db=-8),
     )
 
-    chunks: list[Chunk] = []
+    chunks: list[ScoreChunk] = []
     sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
     start_tick = 0
     for index, tune in enumerate(variants):
@@ -198,10 +198,11 @@ def build_melody_variant_score(
         duration_ticks = _variant_duration_ticks(options)
         start_tick += duration_ticks + options.variant_gap_ticks
 
-    return FitherScoreV2(
+    return Score(
         global_=ScoreGlobal(
             scale=EqualScale(kind="equal", divisions=12, names=["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])
         ),
+        expression_context=ExpressionContext(),
         speakers={options.speaker_id: speaker},
         chunks=chunks,
     )
@@ -221,7 +222,7 @@ def _variant_to_chunk(
     start_tick: int,
     chunk_id: str,
     chunk_label: str,
-) -> Chunk:
+) -> ScoreChunk:
     sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
     cursor = 0
     upper_notes: list[NoteEvent] = []
@@ -261,14 +262,18 @@ def _variant_to_chunk(
             cursor += options.note_gap_ticks
 
     duration = _variant_duration_ticks(options) * sec_per_tick
-    return Chunk(
+    return ScoreChunk(
         id=chunk_id,
         speaker=options.speaker_id,
         start=start_tick * sec_per_tick,
         duration=duration,
+        metadata=ChunkMetadata(),
+        subtitles=[],
+        provenance=None,
         upper_notes=upper_notes,
         lower_notes=lower_notes,
         clacks=clacks,
+        expression=[],
     )
 
 

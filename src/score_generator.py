@@ -6,27 +6,26 @@ from typing import Any, Dict, Literal
 
 from src.melody_variants import base_melody_tune, interpolate_tune_midi
 from src.romanization_parser import parse_dialogue
-from src.schemas.score import (
-    Chunk,
+from src.speech_models import (
+    CharacteristicTune,
+    ChunkMetadata,
     ClackEvent,
+    ClackTimbre,
     ClackType,
     EqualScale,
     ExplicitSubtitleGroup,
     ExplicitTokenizedLine,
-    FitherScoreV2,
+    ExpressionContext,
     NoteEvent,
     PitchBasis,
     RelativePitchRef,
+    Score,
+    ScoreChunk,
     ScoreGlobal,
+    Speaker,
+    SpeakerFileRef,
     SubtitleBlock,
     TokenSpan,
-)
-from src.schemas.speaker import (
-    CharacteristicTune,
-    ClackTimbre,
-    Speaker,
-    SpeakerDefinitions,
-    SpeakerDefinitionsFileRef,
     TuneAnchorPoint,
     WhistleTimbre,
 )
@@ -97,7 +96,9 @@ def _shift_tune(tune: CharacteristicTune, midi_shift: int) -> CharacteristicTune
     )
 
 
-def _default_characteristic_tune(speaker_id: str, channel: int, base_register_midi: int) -> CharacteristicTune:
+def _default_characteristic_tune(
+    speaker_id: str, channel: int, base_register_midi: int
+) -> CharacteristicTune:
     base = base_melody_tune()
     center = sum(point.upper_midi for point in base.anchor_points) / len(base.anchor_points)
     target_center = base_register_midi + 12
@@ -123,7 +124,7 @@ def _speaker_from_override(
     base_register: int,
 ) -> Speaker:
     if isinstance(override, str):
-        return Speaker(
+        return Speaker.create(
             id=speaker_id,
             name=override,
             channel=channel,
@@ -137,9 +138,9 @@ def _speaker_from_override(
         payload.setdefault("channel", channel)
         payload.setdefault("instrument", instrument)
         payload.setdefault("base_register_midi", base_register)
-        return Speaker.model_validate(payload)
+        return Speaker.create(**payload)
 
-    return Speaker(
+    return Speaker.create(
         id=speaker_id,
         channel=channel,
         instrument=instrument,
@@ -192,7 +193,9 @@ def _build_speakers(dialogue: Dict[str, Any], options: ScoreGenerationOptions) -
     return speakers
 
 
-def _mood_shifted_tune(base_tune: CharacteristicTune, mood: Dict[str, Any] | None) -> CharacteristicTune:
+def _mood_shifted_tune(
+    base_tune: CharacteristicTune, mood: Dict[str, Any] | None
+) -> CharacteristicTune:
     points = [TuneAnchorPoint(pos=point.pos, upper_midi=point.upper_midi) for point in base_tune.anchor_points]
     act = (mood or {}).get("act")
     raw = (mood or {}).get("raw", "")
@@ -360,12 +363,12 @@ def _line_timing_overrides(
 def _speaker_output(
     speakers: dict[str, Speaker],
     options: ScoreGenerationOptions,
-) -> SpeakerDefinitions:
+) -> dict[str, Speaker] | SpeakerFileRef:
     if options.speaker_output_mode == "inline":
         return speakers
     if not options.speaker_file_path:
         raise ValueError("speaker_file_path is required when speaker_output_mode='external_file'")
-    return SpeakerDefinitionsFileRef(path=options.speaker_file_path)
+    return SpeakerFileRef(path=options.speaker_file_path)
 
 
 def _build_romanization_subtitles(
@@ -412,12 +415,12 @@ def _build_romanization_subtitles(
 
 def generate_score_from_parsed_dialogue(
     dialogue: Dict[str, Any], options: ScoreGenerationOptions | None = None
-) -> FitherScoreV2:
+) -> Score:
     options = options or ScoreGenerationOptions()
     speakers = _build_speakers(dialogue, options)
     sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
 
-    chunks: list[Chunk] = []
+    chunks: list[ScoreChunk] = []
     start_tick = 0
     for idx, line in enumerate(dialogue.get("lines", [])):
         utterance_ast = line["utterance"]
@@ -536,15 +539,18 @@ def generate_score_from_parsed_dialogue(
 
         chunk_duration_s = (cursor * sec_per_tick) + 1e-9
         chunks.append(
-            Chunk(
+            ScoreChunk(
                 id=f"u{idx + 1}",
                 speaker=line["speaker"],
                 start=start_tick * sec_per_tick,
                 duration=chunk_duration_s,
+                metadata=ChunkMetadata(),
                 upper_notes=upper_notes,
                 lower_notes=lower_notes,
                 clacks=clacks,
+                expression=[],
                 subtitles=_build_romanization_subtitles(words, word_starts_s, chunk_duration_s),
+                provenance=None,
             )
         )
 
@@ -559,7 +565,7 @@ def generate_score_from_parsed_dialogue(
             gap_ticks = 0
         start_tick += duration_ticks + gap_ticks
 
-    return FitherScoreV2(
+    return Score(
         global_=ScoreGlobal(
             scale=EqualScale(
                 kind="equal",
@@ -567,6 +573,7 @@ def generate_score_from_parsed_dialogue(
                 names=["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"],
             )
         ),
+        expression_context=ExpressionContext(),
         speakers=_speaker_output(speakers, options),
         chunks=chunks,
     )
@@ -574,5 +581,5 @@ def generate_score_from_parsed_dialogue(
 
 def generate_score_from_dialogue_text(
     text: str, options: ScoreGenerationOptions | None = None
-) -> FitherScoreV2:
+) -> Score:
     return generate_score_from_parsed_dialogue(parse_dialogue(text), options=options)

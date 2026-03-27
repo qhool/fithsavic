@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.romanization_parser import parse_dialogue
-from src.schemas.score import FitherScoreV2
+from src.schemas.score import FitherScoreV2Data
 from src.score_generator import (
     ScoreGenerationOptions,
     generate_score_from_dialogue_text,
@@ -42,7 +42,7 @@ def test_generate_score_from_parsed_dialogue_and_validate():
     parsed = parse_dialogue("S1: k2<1>3 q4 = [[?+;]]")
     score = generate_score_from_parsed_dialogue(parsed)
 
-    validated = FitherScoreV2.model_validate_json(score.model_dump_json(by_alias=True))
+    validated = FitherScoreV2Data.model_validate_json(score.to_schema().model_dump_json(by_alias=True))
     assert validated.format == score.format
     assert len(validated.chunks[0].upper_notes) == 5
     assert len(validated.chunks[0].lower_notes) >= 5
@@ -75,7 +75,7 @@ def test_sample_dialogue_parsing_and_score_generation_end_to_end():
     assert score.chunks[0].speaker == "S1"
     assert score.chunks[1].speaker == "S2"
 
-    validated = FitherScoreV2.model_validate_json(score.model_dump_json(by_alias=True))
+    validated = FitherScoreV2Data.model_validate_json(score.to_schema().model_dump_json(by_alias=True))
     assert validated.format == "fither-score-v2"
 
 

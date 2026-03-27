@@ -5,14 +5,14 @@ from typing import Literal, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class TuneAnchorPoint(BaseModel):
+class TuneAnchorPointData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     pos: float = Field(ge=0, le=1)
     upper_midi: int = Field(ge=0, le=127)
 
 
-class CharacteristicTune(BaseModel):
+class CharacteristicTuneData(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     class_: str = Field(validation_alias="class", serialization_alias="class")
@@ -20,11 +20,11 @@ class CharacteristicTune(BaseModel):
     terminal: str
     range_: str = Field(validation_alias="range", serialization_alias="range")
     timing: str
-    anchor_points: list[TuneAnchorPoint]
+    anchor_points: list[TuneAnchorPointData]
     mood_cluster: str
 
     @model_validator(mode="after")
-    def validate_points(self) -> "CharacteristicTune":
+    def validate_points(self) -> "CharacteristicTuneData":
         if not self.anchor_points:
             raise ValueError("characteristic tune must contain at least one anchor point")
 
@@ -39,7 +39,7 @@ class CharacteristicTune(BaseModel):
         return self
 
 
-class WhistleTimbre(BaseModel):
+class WhistleTimbreData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     attack_ms: float | None = Field(default=None, ge=0)
@@ -48,7 +48,7 @@ class WhistleTimbre(BaseModel):
     vibrato_hz: float | None = Field(default=None, ge=0)
 
 
-class ClackTimbre(BaseModel):
+class ClackTimbreData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     instrument: str | None = None
@@ -57,7 +57,7 @@ class ClackTimbre(BaseModel):
     gain_db: float | None = None
 
 
-class RelativePitchMapping(BaseModel):
+class RelativePitchMappingData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     offset: float = 0.0
@@ -68,7 +68,7 @@ class RelativePitchMapping(BaseModel):
     clamp_max: float | None = None
 
     @model_validator(mode="after")
-    def validate_clamp(self) -> "RelativePitchMapping":
+    def validate_clamp(self) -> "RelativePitchMappingData":
         if (
             self.clamp_min is not None
             and self.clamp_max is not None
@@ -78,30 +78,30 @@ class RelativePitchMapping(BaseModel):
         return self
 
 
-class PitchMapping(BaseModel):
+class PitchMappingData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    shared_tension: RelativePitchMapping | None = None
-    left_tension: RelativePitchMapping | None = None
-    right_tension: RelativePitchMapping | None = None
+    shared_tension: RelativePitchMappingData | None = None
+    left_tension: RelativePitchMappingData | None = None
+    right_tension: RelativePitchMappingData | None = None
 
 
-class SourceSideMapping(BaseModel):
+class SourceSideMappingData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    medial_adduction: RelativePitchMapping | None = None
-    lateral_abduction: RelativePitchMapping | None = None
+    medial_adduction: RelativePitchMappingData | None = None
+    lateral_abduction: RelativePitchMappingData | None = None
 
 
-class SourceControlMapping(BaseModel):
+class SourceControlMappingData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    shared: SourceSideMapping | None = None
-    left: SourceSideMapping | None = None
-    right: SourceSideMapping | None = None
+    shared: SourceSideMappingData | None = None
+    left: SourceSideMappingData | None = None
+    right: SourceSideMappingData | None = None
 
 
-class ClackClosureProfile(BaseModel):
+class ClackClosureProfileData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     speed_scale: float = Field(default=1.0, gt=0)
@@ -110,15 +110,15 @@ class ClackClosureProfile(BaseModel):
     contact_width_ms: float | None = Field(default=None, ge=0)
 
 
-class ClackProfile(BaseModel):
+class ClackProfileData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    soft: ClackClosureProfile | None = None
-    hard: ClackClosureProfile | None = None
-    close: ClackClosureProfile | None = None
+    soft: ClackClosureProfileData | None = None
+    hard: ClackClosureProfileData | None = None
+    close: ClackClosureProfileData | None = None
 
 
-class Speaker(BaseModel):
+class SpeakerData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
@@ -126,33 +126,33 @@ class Speaker(BaseModel):
     channel: int | None = Field(default=None, ge=1, le=16)
     instrument: str | None = None
     base_register_midi: int | None = Field(default=None, ge=0, le=127)
-    characteristic_tune: CharacteristicTune | None = None
-    whistle_timbre: WhistleTimbre | None = None
-    clack_timbre: ClackTimbre | None = None
-    pitch_mapping: PitchMapping | None = None
-    source_control_mapping: SourceControlMapping | None = None
-    clack_profile: ClackProfile | None = None
+    characteristic_tune: CharacteristicTuneData | None = None
+    whistle_timbre: WhistleTimbreData | None = None
+    clack_timbre: ClackTimbreData | None = None
+    pitch_mapping: PitchMappingData | None = None
+    source_control_mapping: SourceControlMappingData | None = None
+    clack_profile: ClackProfileData | None = None
 
 
-class SpeakerDefinitionsFileRef(BaseModel):
+class SpeakerDefinitionsFileRefData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["external_file"] = "external_file"
     path: str = Field(min_length=1)
 
     @model_validator(mode="after")
-    def validate_path(self) -> "SpeakerDefinitionsFileRef":
+    def validate_path(self) -> "SpeakerDefinitionsFileRefData":
         if not self.path.strip():
             raise ValueError("speaker definitions file path must not be blank")
         return self
 
 
-SpeakerDefinitions: TypeAlias = dict[str, Speaker] | SpeakerDefinitionsFileRef
+SpeakerDefinitionsData: TypeAlias = dict[str, SpeakerData] | SpeakerDefinitionsFileRefData
 
 
 def inline_speakers(
-    definitions: SpeakerDefinitions | None,
-) -> dict[str, Speaker] | None:
-    if definitions is None or isinstance(definitions, SpeakerDefinitionsFileRef):
+    definitions: SpeakerDefinitionsData | None,
+) -> dict[str, SpeakerData] | None:
+    if definitions is None or isinstance(definitions, SpeakerDefinitionsFileRefData):
         return None
     return definitions

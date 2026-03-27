@@ -4,73 +4,73 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.schemas.common import CommonChunk, ExpressionContext, Signal
-from src.schemas.speaker import SpeakerDefinitions, inline_speakers
+from src.schemas.common import CommonChunkData, ExpressionContextData, SignalData
+from src.schemas.speaker import SpeakerDefinitionsData, inline_speakers
 
 
-class Respiration(BaseModel):
+class RespirationData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    air_sac_pressure_drive: Signal
-    expiratory_drive: Signal
-    inspiratory_brake: Signal
+    air_sac_pressure_drive: SignalData
+    expiratory_drive: SignalData
+    inspiratory_brake: SignalData
 
 
-class SyrinxSide(BaseModel):
+class SyrinxSideData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    labial_tension: Signal
-    medial_adduction: Signal
-    lateral_abduction: Signal
+    labial_tension: SignalData
+    medial_adduction: SignalData
+    lateral_abduction: SignalData
 
 
-class UpperTract(BaseModel):
+class UpperTractData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    laryngeal_aperture: Signal
+    laryngeal_aperture: SignalData
 
 
-class Tongue(BaseModel):
+class TongueData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    protraction: Signal
-    retraction: Signal
-    elevation: Signal
-    depression: Signal
-    arching: Signal
-    tip_constriction: Signal
+    protraction: SignalData
+    retraction: SignalData
+    elevation: SignalData
+    depression: SignalData
+    arching: SignalData
+    tip_constriction: SignalData
 
 
-class ClackEvent(BaseModel):
+class ClackEventData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     t: Annotated[float, Field(ge=0)]
     closure_drive: Annotated[float, Field(ge=0, le=1)]
 
 
-class Jaw(BaseModel):
+class JawData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    position: Signal
-    clacks: list[ClackEvent]
+    position: SignalData
+    clacks: list[ClackEventData]
 
 
-class Channels(BaseModel):
+class ChannelsData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    respiration: Respiration
-    syrinx_left: SyrinxSide
-    syrinx_right: SyrinxSide
-    upper_tract: UpperTract
-    tongue: Tongue
-    jaw: Jaw
+    respiration: RespirationData
+    syrinx_left: SyrinxSideData
+    syrinx_right: SyrinxSideData
+    upper_tract: UpperTractData
+    tongue: TongueData
+    jaw: JawData
 
 
-class VocalMotorChunk(CommonChunk):
-    channels: Channels
+class VocalMotorChunkData(CommonChunkData):
+    channels: ChannelsData
 
     @staticmethod
-    def _check_signal_span(name: str, signal: Signal, duration: float) -> None:
+    def _check_signal_span(name: str, signal: SignalData, duration: float) -> None:
         if (
             signal.is_piecewise
             and signal.last_segment_start is not None
@@ -79,7 +79,7 @@ class VocalMotorChunk(CommonChunk):
             raise ValueError(f"channel signal '{name}' extends beyond chunk duration")
 
     @model_validator(mode="after")
-    def validate_chunk(self) -> "VocalMotorChunk":
+    def validate_chunk(self) -> "VocalMotorChunkData":
         signals = (
             ("respiration.air_sac_pressure_drive", self.channels.respiration.air_sac_pressure_drive),
             ("respiration.expiratory_drive", self.channels.respiration.expiratory_drive),
@@ -113,7 +113,7 @@ class VocalMotorChunk(CommonChunk):
         return self
 
 
-class Meta(BaseModel):
+class MetaData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     time_unit: str = "s"
@@ -121,7 +121,7 @@ class Meta(BaseModel):
     value_range: tuple[float, float] = (0.0, 1.0)
 
     @model_validator(mode="after")
-    def validate_fixed_values(self) -> "Meta":
+    def validate_fixed_values(self) -> "MetaData":
         if self.time_unit != "s":
             raise ValueError("meta.time_unit must be 's'")
         if self.value_domain != "normalized":
@@ -131,18 +131,18 @@ class Meta(BaseModel):
         return self
 
 
-class VocalMotorControl(BaseModel):
+class VocalMotorControlData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format: str = "fither-vocal-motor-control-v1"
-    meta: Meta
-    expression_context: ExpressionContext = Field(default_factory=ExpressionContext)
-    speakers: SpeakerDefinitions | None = None
-    chunks: list[VocalMotorChunk]
+    meta: MetaData
+    expression_context: ExpressionContextData = Field(default_factory=ExpressionContextData)
+    speakers: SpeakerDefinitionsData | None = None
+    chunks: list[VocalMotorChunkData]
 
     @staticmethod
-    def _validate_non_overlapping_speaker_chunks(chunks: list[VocalMotorChunk]) -> None:
-        chunks_by_speaker: dict[str, list[VocalMotorChunk]] = {}
+    def _validate_non_overlapping_speaker_chunks(chunks: list[VocalMotorChunkData]) -> None:
+        chunks_by_speaker: dict[str, list[VocalMotorChunkData]] = {}
         for chunk in chunks:
             chunks_by_speaker.setdefault(chunk.speaker, []).append(chunk)
 
@@ -155,7 +155,7 @@ class VocalMotorControl(BaseModel):
                     )
 
     @model_validator(mode="after")
-    def validate_format(self) -> "VocalMotorControl":
+    def validate_format(self) -> "VocalMotorControlData":
         if self.format != "fither-vocal-motor-control-v1":
             raise ValueError("format must be 'fither-vocal-motor-control-v1'")
         defined_speakers = inline_speakers(self.speakers)

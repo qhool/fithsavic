@@ -8,8 +8,8 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.schemas.score import FitherScoreV2
-from src.schemas.vocal_motor import VocalMotorControl
+from src.schemas.score import FitherScoreV2Data
+from src.schemas.vocal_motor import VocalMotorControlData
 
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -22,8 +22,8 @@ def _load_fixture(name: str) -> dict:
 def test_score_v2_fixture_validates_and_roundtrips():
     payload = _load_fixture("fither_score_v2_example.json")
 
-    score = FitherScoreV2.model_validate(payload)
-    decoded = FitherScoreV2.model_validate_json(score.model_dump_json(by_alias=True))
+    score = FitherScoreV2Data.model_validate(payload)
+    decoded = FitherScoreV2Data.model_validate_json(score.model_dump_json(by_alias=True))
 
     assert decoded.format == score.format
     assert decoded.global_.scale == score.global_.scale
@@ -47,7 +47,7 @@ def test_score_v2_rejects_unknown_speaker():
     payload["chunks"][0]["speaker"] = "S9"
 
     with pytest.raises(ValidationError):
-        FitherScoreV2.model_validate(payload)
+        FitherScoreV2Data.model_validate(payload)
 
 
 def test_score_v2_rejects_expression_signal_past_chunk_end():
@@ -55,7 +55,7 @@ def test_score_v2_rejects_expression_signal_past_chunk_end():
     payload["chunks"][0]["expression"][0]["signal"].append([1.3, 0.0])
 
     with pytest.raises(ValidationError):
-        FitherScoreV2.model_validate(payload)
+        FitherScoreV2Data.model_validate(payload)
 
 
 def test_score_v2_accepts_overlapping_chunks_for_different_speakers():
@@ -66,7 +66,7 @@ def test_score_v2_accepts_overlapping_chunks_for_different_speakers():
     overlapping_chunk["start"] = 0.6
     payload["chunks"].append(overlapping_chunk)
 
-    score = FitherScoreV2.model_validate(payload)
+    score = FitherScoreV2Data.model_validate(payload)
 
     assert len(score.chunks) == 2
 
@@ -80,14 +80,14 @@ def test_score_v2_rejects_overlapping_chunks_for_same_speaker():
     payload["chunks"].append(overlapping_chunk)
 
     with pytest.raises(ValidationError):
-        FitherScoreV2.model_validate(payload)
+        FitherScoreV2Data.model_validate(payload)
 
 
 def test_vocal_motor_fixture_validates_and_roundtrips():
     payload = _load_fixture("vocal_motor_control_example.json")
 
-    control = VocalMotorControl.model_validate(payload)
-    decoded = VocalMotorControl.model_validate_json(control.model_dump_json())
+    control = VocalMotorControlData.model_validate(payload)
+    decoded = VocalMotorControlData.model_validate_json(control.model_dump_json())
 
     assert decoded == control
     assert decoded.speakers == control.speakers
@@ -112,7 +112,7 @@ def test_vocal_motor_rejects_unsorted_piecewise_signal():
     ]
 
     with pytest.raises(ValidationError):
-        VocalMotorControl.model_validate(payload)
+        VocalMotorControlData.model_validate(payload)
 
 
 def test_vocal_motor_rejects_subtitle_block_past_chunk_end():
@@ -120,7 +120,7 @@ def test_vocal_motor_rejects_subtitle_block_past_chunk_end():
     payload["chunks"][0]["subtitles"][0]["end"] = 0.9
 
     with pytest.raises(ValidationError):
-        VocalMotorControl.model_validate(payload)
+        VocalMotorControlData.model_validate(payload)
 
 
 def test_vocal_motor_accepts_overlapping_chunks_for_different_speakers():
@@ -132,7 +132,7 @@ def test_vocal_motor_accepts_overlapping_chunks_for_different_speakers():
     overlapping_chunk["start"] = 0.2
     payload["chunks"].append(overlapping_chunk)
 
-    control = VocalMotorControl.model_validate(payload)
+    control = VocalMotorControlData.model_validate(payload)
 
     assert len(control.chunks) == 2
 
@@ -146,7 +146,7 @@ def test_vocal_motor_rejects_overlapping_chunks_for_same_speaker():
     payload["chunks"].append(overlapping_chunk)
 
     with pytest.raises(ValidationError):
-        VocalMotorControl.model_validate(payload)
+        VocalMotorControlData.model_validate(payload)
 
 
 def test_score_v2_accepts_external_speaker_reference():
@@ -157,7 +157,7 @@ def test_score_v2_accepts_external_speaker_reference():
     }
     payload["chunks"][0]["speaker"] = "S9"
 
-    score = FitherScoreV2.model_validate(payload)
+    score = FitherScoreV2Data.model_validate(payload)
 
     assert score.speakers.path == "tests/fixtures/shared_speakers.json"
 
@@ -170,6 +170,6 @@ def test_vocal_motor_accepts_external_speaker_reference():
     }
     payload["chunks"][0]["speaker"] = "S9"
 
-    control = VocalMotorControl.model_validate(payload)
+    control = VocalMotorControlData.model_validate(payload)
 
     assert control.speakers.path == "tests/fixtures/shared_speakers.json"

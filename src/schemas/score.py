@@ -6,18 +6,18 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.schemas.common import (
-    CommonChunk,
-    ExplicitSubtitleGroup,
-    ExplicitTokenizedLine,
-    ExpressionContext,
-    Signal,
-    SubtitleBlock,
-    SubtitleGroup,
-    TokenSpan,
-    WordSubtitleGroup,
-    WordTokenizedLine,
+    CommonChunkData,
+    ExplicitSubtitleGroupData,
+    ExplicitTokenizedLineData,
+    ExpressionContextData,
+    SignalData,
+    SubtitleBlockData,
+    SubtitleGroupData,
+    TokenSpanData,
+    WordSubtitleGroupData,
+    WordTokenizedLineData,
 )
-from src.schemas.speaker import Speaker, SpeakerDefinitions, inline_speakers
+from src.schemas.speaker import SpeakerData, SpeakerDefinitionsData, inline_speakers
 
 
 class ExpressionChannel(str, Enum):
@@ -28,24 +28,24 @@ class ExpressionChannel(str, Enum):
     COLOR = "color"
 
 
-class ExpressionCurve(BaseModel):
+class ExpressionCurveData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     channel: ExpressionChannel
-    signal: Signal
+    signal: SignalData
 
 
 # -----------------------------
 # Pitch / scale types
 # -----------------------------
 
-class PitchBasis(str, Enum):
+class PitchBasisData(str, Enum):
     NEUTRAL_UPPER = "neutral_upper"
     NEUTRAL_LOWER = "neutral_lower"
     NEUTRAL_CENTROID = "neutral_centroid"
 
 
-class RelativePitchRef(BaseModel):
+class RelativePitchRefData(BaseModel):
     """
     Purely symbolic pitch.
     No absolute pitch or frequency is encoded in the score.
@@ -55,10 +55,10 @@ class RelativePitchRef(BaseModel):
     degree: int
     octave: int = 0
     alter: float = 0.0
-    basis: PitchBasis = PitchBasis.NEUTRAL_UPPER
+    basis: PitchBasisData = PitchBasisData.NEUTRAL_UPPER
 
 
-class RatioStep(BaseModel):
+class RatioStepData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ratio_num: int = Field(gt=0)
@@ -66,7 +66,7 @@ class RatioStep(BaseModel):
     label: str | None = None
 
 
-class EqualScale(BaseModel):
+class EqualScaleData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["equal"]
@@ -75,39 +75,39 @@ class EqualScale(BaseModel):
     names: list[str] = Field(default_factory=list)
 
 
-class RatioScale(BaseModel):
+class RatioScaleData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["ratio"]
-    steps: list[RatioStep]
+    steps: list[RatioStepData]
     period_ratio: float = Field(default=2.0, gt=1.0)
     names: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_steps(self) -> "RatioScale":
+    def validate_steps(self) -> "RatioScaleData":
         if not self.steps:
             raise ValueError("ratio scale must not be empty")
         return self
 
 
-Scale = EqualScale | RatioScale
+ScaleData = EqualScaleData | RatioScaleData
 
 
-class NeutralReference(BaseModel):
+class NeutralReferenceData(BaseModel):
     """
     Conceptual anchor for symbolic pitch interpretation.
     Still does not specify any absolute pitch.
     """
     model_config = ConfigDict(extra="forbid")
 
-    basis: PitchBasis = PitchBasis.NEUTRAL_UPPER
+    basis: PitchBasisData = PitchBasisData.NEUTRAL_UPPER
 
 
 # -----------------------------
 # Ornamentation
 # -----------------------------
 
-class OrnamentKind(str, Enum):
+class OrnamentKindData(str, Enum):
     VIBRATO = "vibrato"
     TRILL = "trill"
     MORDENT = "mordent"
@@ -116,10 +116,10 @@ class OrnamentKind(str, Enum):
     TREMOLO = "tremolo"
 
 
-class Ornament(BaseModel):
+class OrnamentData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: OrnamentKind
+    kind: OrnamentKindData
     start: float = Field(ge=0)
     end: float = Field(ge=0)
 
@@ -129,7 +129,7 @@ class Ornament(BaseModel):
     shape: str | None = None
 
     @model_validator(mode="after")
-    def validate_span(self) -> "Ornament":
+    def validate_span(self) -> "OrnamentData":
         if self.end < self.start:
             raise ValueError("ornament end must be >= ornament start")
         return self
@@ -139,40 +139,40 @@ class Ornament(BaseModel):
 # Note / clack events
 # -----------------------------
 
-class NoteEvent(BaseModel):
+class NoteEventData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start: float = Field(ge=0)
     duration: float = Field(gt=0)
-    pitch: RelativePitchRef
-    ornaments: list[Ornament] = Field(default_factory=list)
+    pitch: RelativePitchRefData
+    ornaments: list[OrnamentData] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_ornaments(self) -> "NoteEvent":
+    def validate_ornaments(self) -> "NoteEventData":
         for orn in self.ornaments:
             if orn.end > self.duration:
                 raise ValueError("ornament extends beyond note duration")
         return self
 
 
-class ClackType(str, Enum):
+class ClackTypeData(str, Enum):
     HARD = "hard"
     SOFT = "soft"
     CLOSE = "close"
 
 
-class ClackEvent(BaseModel):
+class ClackEventData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start: float = Field(ge=0)
-    clack_type: ClackType
+    clack_type: ClackTypeData
 
 
 # -----------------------------
 # Chunk / speaker / score
 # -----------------------------
 
-class Chunk(CommonChunk):
+class ChunkData(CommonChunkData):
     """
     A stretch of speech between pauses.
 
@@ -183,10 +183,10 @@ class Chunk(CommonChunk):
     - chunk-level expression curves
     - subtitle annotations
     """
-    upper_notes: list[NoteEvent]
-    lower_notes: list[NoteEvent]
-    clacks: list[ClackEvent] = Field(default_factory=list)
-    expression: list[ExpressionCurve] = Field(default_factory=list)
+    upper_notes: list[NoteEventData]
+    lower_notes: list[NoteEventData]
+    clacks: list[ClackEventData] = Field(default_factory=list)
+    expression: list[ExpressionCurveData] = Field(default_factory=list)
 
     @staticmethod
     def _check_event_order(name: str, events: list) -> None:
@@ -195,7 +195,7 @@ class Chunk(CommonChunk):
             raise ValueError(f"{name} must be ordered by start time")
 
     @model_validator(mode="after")
-    def validate_chunk(self) -> "Chunk":
+    def validate_chunk(self) -> "ChunkData":
         self._check_event_order("upper_notes", self.upper_notes)
         self._check_event_order("lower_notes", self.lower_notes)
         self._check_event_order("clacks", self.clacks)
@@ -225,26 +225,26 @@ class Chunk(CommonChunk):
         return self
 
 
-class ScoreGlobal(BaseModel):
+class ScoreGlobalData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     time_unit: Literal["s"] = "s"
-    scale: Scale
-    neutral_reference: NeutralReference = Field(default_factory=NeutralReference)
+    scale: ScaleData
+    neutral_reference: NeutralReferenceData = Field(default_factory=NeutralReferenceData)
 
 
-class FitherScoreV2(BaseModel):
+class FitherScoreV2Data(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     format: Literal["fither-score-v2"] = "fither-score-v2"
-    global_: ScoreGlobal = Field(validation_alias="global", serialization_alias="global")
-    expression_context: ExpressionContext = Field(default_factory=ExpressionContext)
-    speakers: SpeakerDefinitions
-    chunks: list[Chunk]
+    global_: ScoreGlobalData = Field(validation_alias="global", serialization_alias="global")
+    expression_context: ExpressionContextData = Field(default_factory=ExpressionContextData)
+    speakers: SpeakerDefinitionsData
+    chunks: list[ChunkData]
 
     @staticmethod
-    def _validate_non_overlapping_speaker_chunks(chunks: list[Chunk]) -> None:
-        chunks_by_speaker: dict[str, list[Chunk]] = {}
+    def _validate_non_overlapping_speaker_chunks(chunks: list[ChunkData]) -> None:
+        chunks_by_speaker: dict[str, list[ChunkData]] = {}
         for chunk in chunks:
             chunks_by_speaker.setdefault(chunk.speaker, []).append(chunk)
 
@@ -257,7 +257,7 @@ class FitherScoreV2(BaseModel):
                     )
 
     @model_validator(mode="after")
-    def validate_refs(self) -> "FitherScoreV2":
+    def validate_refs(self) -> "FitherScoreV2Data":
         defined_speakers = inline_speakers(self.speakers)
         if defined_speakers is not None:
             for key, speaker in defined_speakers.items():
