@@ -1,3 +1,10 @@
+---
+speakers:
+  S1:
+    path: examples/speakers/sample_dialogue_s1_elder.json
+  S2:
+    path: examples/speakers/sample_dialogue_s2_child.json
+---
 S1: k'''' = q'' k'' = < [[.">]]
 S2: < k<' [[?0]]
 

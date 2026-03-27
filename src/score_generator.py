@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
+from pathlib import Path
 from typing import Any, Dict, Literal
 
 from src.melody_variants import base_melody_tune, interpolate_tune_midi
@@ -81,6 +83,25 @@ def _metadata_speaker_overrides(dialogue: Dict[str, Any]) -> dict[str, Any]:
     return speakers if isinstance(speakers, dict) else {}
 
 
+def _load_speaker_override_file(speaker_id: str, path: str) -> dict[str, Any]:
+    speaker_path = Path(path)
+    payload = json.loads(speaker_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"speaker definition file '{path}' must contain a JSON object")
+
+    if "id" in payload:
+        loaded = dict(payload)
+    elif speaker_id in payload and isinstance(payload[speaker_id], dict):
+        loaded = dict(payload[speaker_id])
+    else:
+        raise ValueError(
+            f"speaker definition file '{path}' must contain speaker '{speaker_id}'"
+        )
+
+    loaded.setdefault("id", speaker_id)
+    return loaded
+
+
 def _shift_tune(tune: CharacteristicTune, midi_shift: int) -> CharacteristicTune:
     return CharacteristicTune(
         class_=tune.class_,
@@ -133,7 +154,14 @@ def _speaker_from_override(
         )
 
     if isinstance(override, dict):
-        payload = dict(override)
+        if "path" in override:
+            path = override.get("path")
+            if not isinstance(path, str) or not path.strip():
+                raise ValueError(f"speaker override for '{speaker_id}' must provide a non-empty path")
+            payload = _load_speaker_override_file(speaker_id, path)
+            payload.update({key: value for key, value in override.items() if key != "path"})
+        else:
+            payload = dict(override)
         payload.setdefault("id", speaker_id)
         payload.setdefault("channel", channel)
         payload.setdefault("instrument", instrument)

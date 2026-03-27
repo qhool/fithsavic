@@ -1,0 +1,85 @@
+{
+  "id": "S1",
+  "name": "Older Adult",
+  "channel": 1,
+  "instrument": "oboe",
+  "base_register_midi": 60,
+  "characteristic_tune": {
+    "class": "MOZART-LIKE-ELDER",
+    "contour": "rise-fall",
+    "terminal": "cadential-fall",
+    "range": "wide",
+    "timing": "shaped",
+    "anchor_points": [
+      {"pos": 0.0, "upper_midi": 72},
+      {"pos": 0.08, "upper_midi": 76},
+      {"pos": 0.14, "upper_midi": 74},
+      {"pos": 0.22, "upper_midi": 79},
+      {"pos": 0.30, "upper_midi": 77},
+      {"pos": 0.38, "upper_midi": 81},
+      {"pos": 0.48, "upper_midi": 76},
+      {"pos": 0.60, "upper_midi": 83},
+      {"pos": 0.72, "upper_midi": 78},
+      {"pos": 0.82, "upper_midi": 80},
+      {"pos": 0.90, "upper_midi": 75},
+      {"pos": 1.0, "upper_midi": 72}
+    ],
+    "mood_cluster": "[[.]]"
+  },
+  "whistle_timbre": {
+    "attack_ms": 42,
+    "release_ms": 115,
+    "vibrato_cents": 5,
+    "vibrato_hz": 4.6
+  },
+  "clack_timbre": {
+    "instrument": "woodblock",
+    "hard_midi": 76,
+    "soft_midi": 77,
+    "gain_db": -8
+  },
+  "pitch_mapping": {
+    "shared_tension": {
+      "offset": 0.5,
+      "degree_scale": 0.055,
+      "octave_scale": 0.11,
+      "alter_scale": 0.03,
+      "clamp_min": 0.08,
+      "clamp_max": 0.95
+    }
+  },
+  "source_control_mapping": {
+    "shared": {
+      "medial_adduction": {
+        "offset": 0.72,
+        "degree_scale": 0.015,
+        "octave_scale": 0.02,
+        "alter_scale": 0.0,
+        "clamp_min": 0.2,
+        "clamp_max": 0.98
+      },
+      "lateral_abduction": {
+        "offset": 0.18,
+        "degree_scale": -0.01,
+        "octave_scale": -0.02,
+        "alter_scale": 0.0,
+        "clamp_min": 0.02,
+        "clamp_max": 0.5
+      }
+    }
+  },
+  "clack_profile": {
+    "soft": {
+      "speed_scale": 0.95,
+      "hardness_scale": 0.9,
+      "damping_scale": 1.0,
+      "contact_width_ms": 12.0
+    },
+    "hard": {
+      "speed_scale": 1.15,
+      "hardness_scale": 1.25,
+      "damping_scale": 0.85,
+      "contact_width_ms": 8.5
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "id": "S2",
+  "name": "Child",
+  "channel": 2,
+  "instrument": "flute",
+  "base_register_midi": 76,
+  "characteristic_tune": {
+    "class": "SEVENTH-ARPEGGIO-CHILD",
+    "contour": "rise-fall",
+    "terminal": "light-fall",
+    "range": "narrow",
+    "timing": "aligned",
+    "anchor_points": [
+      {"pos": 0.0, "upper_midi": 76},
+      {"pos": 0.2, "upper_midi": 80},
+      {"pos": 0.4, "upper_midi": 83},
+      {"pos": 0.6, "upper_midi": 86},
+      {"pos": 0.82, "upper_midi": 88},
+      {"pos": 1.0, "upper_midi": 86}
+    ],
+    "mood_cluster": "[[?0]]"
+  },
+  "whistle_timbre": {
+    "attack_ms": 24,
+    "release_ms": 70,
+    "vibrato_cents": 3,
+    "vibrato_hz": 5.8
+  },
+  "clack_timbre": {
+    "instrument": "woodblock",
+    "hard_midi": 75,
+    "soft_midi": 77,
+    "gain_db": -10
+  },
+  "pitch_mapping": {
+    "shared_tension": {
+      "offset": 0.46,
+      "degree_scale": 0.06,
+      "octave_scale": 0.12,
+      "alter_scale": 0.03,
+      "clamp_min": 0.08,
+      "clamp_max": 0.95
+    }
+  },
+  "source_control_mapping": {
+    "shared": {
+      "medial_adduction": {
+        "offset": 0.68,
+        "degree_scale": 0.012,
+        "octave_scale": 0.02,
+        "alter_scale": 0.0,
+        "clamp_min": 0.2,
+        "clamp_max": 0.98
+      },
+      "lateral_abduction": {
+        "offset": 0.22,
+        "degree_scale": -0.01,
+        "octave_scale": -0.015,
+        "alter_scale": 0.0,
+        "clamp_min": 0.04,
+        "clamp_max": 0.55
+      }
+    }
+  },
+  "clack_profile": {
+    "soft": {
+      "speed_scale": 1.05,
+      "hardness_scale": 0.95,
+      "damping_scale": 1.05,
+      "contact_width_ms": 11.0
+    },
+    "hard": {
+      "speed_scale": 1.25,
+      "hardness_scale": 1.15,
+      "damping_scale": 0.9,
+      "contact_width_ms": 7.5
+    }
+  }
+}

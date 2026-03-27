@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 
 import pytest
@@ -129,3 +130,73 @@ def test_generator_can_emit_external_speaker_reference():
     score = generate_score_from_dialogue_text("S1: k", options=options)
     assert score.speakers.type == "external_file"
     assert score.speakers.path == "speakers/demo.json"
+
+
+def test_generator_can_load_per_speaker_definition_files(tmp_path):
+    s1_path = tmp_path / "s1.json"
+    s2_path = tmp_path / "s2.json"
+    s1_path.write_text(
+        json.dumps(
+            {
+                "id": "S1",
+                "name": "Older Adult",
+                "instrument": "oboe",
+                "base_register_midi": 60,
+                "characteristic_tune": {
+                    "class": "ELDER",
+                    "contour": "rise-fall",
+                    "terminal": "fall",
+                    "range": "wide",
+                    "timing": "shaped",
+                    "anchor_points": [
+                        {"pos": 0.0, "upper_midi": 72},
+                        {"pos": 0.5, "upper_midi": 79},
+                        {"pos": 1.0, "upper_midi": 74},
+                    ],
+                    "mood_cluster": "[[.]]",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    s2_path.write_text(
+        json.dumps(
+            {
+                "id": "S2",
+                "name": "Child",
+                "instrument": "flute",
+                "base_register_midi": 76,
+                "characteristic_tune": {
+                    "class": "CHILD",
+                    "contour": "rise-fall",
+                    "terminal": "fall",
+                    "range": "narrow",
+                    "timing": "aligned",
+                    "anchor_points": [
+                        {"pos": 0.0, "upper_midi": 76},
+                        {"pos": 0.5, "upper_midi": 83},
+                        {"pos": 1.0, "upper_midi": 80},
+                    ],
+                    "mood_cluster": "[[?0]]",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    dialogue = f"""---
+speakers:
+  S1:
+    path: {s1_path}
+  S2:
+    path: {s2_path}
+---
+S1: k
+S2: q
+"""
+
+    score = generate_score_from_dialogue_text(dialogue)
+
+    assert score.speakers["S1"].name == "Older Adult"
+    assert score.speakers["S2"].name == "Child"
+    assert score.speakers["S1"].characteristic_tune.anchor_points[-1].upper_midi == 74
+    assert score.speakers["S2"].characteristic_tune.anchor_points[1].upper_midi == 83
