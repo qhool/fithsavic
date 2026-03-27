@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.schemas.score import FitherScoreV2Data
 from src.schemas.vocal_motor import VocalMotorControlData
-from src.score_to_vocal_motor import translate_score_to_vocal_motor
-from src.speech_models import Score
+from src.score_to_vocal_motor import MatrixSignalTransform, TransformState, translate_score_to_vocal_motor
+from src.speech_models import ExpressionChannel, Score
 
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -75,3 +75,29 @@ def test_translate_score_with_external_speaker_reference_preserves_reference():
 
     assert control.speakers.type == "external_file"
     assert control.speakers.path == "tests/fixtures/shared_speakers.json"
+
+
+def test_matrix_signal_transform_drops_zero_coefficient_terms():
+    score = Score.from_schema(FitherScoreV2Data.model_validate(_load_fixture("fither_score_v2_example.json")))
+    chunk = score.chunks[0]
+    transform = MatrixSignalTransform(
+        target="demo",
+        input_order=("bias", "volume", "brightness"),
+        output_order=("demo_signal",),
+        coefficients=((0.5, 1.0, 0.0),),
+    )
+
+    state = TransformState(
+        chunk=chunk,
+        speaker=score.speakers[chunk.speaker],
+        context=score.expression_context,
+        expression_refs={
+            ExpressionChannel.VOLUME: chunk.expression[0].signal.copy(),
+            ExpressionChannel.BRIGHTNESS: chunk.expression[1].signal.copy(),
+        },
+        note_refs={},
+    )
+
+    output = transform.apply(state)["demo_signal"].to_schema()
+
+    assert "brightness" not in str(output.root)
