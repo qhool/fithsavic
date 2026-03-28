@@ -10,6 +10,7 @@ This file applies to the whole repository unless a deeper `AGENTS.md` overrides 
 - `examples/`: sample `.fir` inputs, templates, and speaker definition files
 - `docs/`: design notes, language docs, and rendering plans
 - `generated/`: output artifacts; do not treat as source of truth
+- `fithsavic.local.toml`: machine-local Conda/FEniCSx environment settings; gitignored
 
 ## Architectural Rules
 - Runtime code should go through [`src/speech_models.py`](/home/josh/devel/fithsavic/src/speech_models.py), not directly through schema classes.
@@ -23,6 +24,11 @@ This file applies to the whole repository unless a deeper `AGENTS.md` overrides 
 - Run a focused test file: `./.venv/bin/python -m pytest tests/test_score_to_vocal_motor.py`
 - Quick syntax check: `./.venv/bin/python -m py_compile <files...>`
 - End-to-end CLI: `./firtool examples/sample_dialogue.fir --out-dir generated`
+
+## Environment Notes
+- The default development/test workflow uses the repo `.venv`.
+- FEniCSx/simulation work uses the Conda env configured in `fithsavic.local.toml`.
+- Do not hard-code user-specific Miniforge paths in source files; keep them in the local config or docs.
 
 ## Editing Guidance
 - Prefer small, local changes that preserve the schema/runtime boundary.

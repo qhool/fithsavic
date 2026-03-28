@@ -8,6 +8,7 @@ __pycache__/
 .venv/
 venv/
 env/
+fithsavic.local.toml
 
 # Test and coverage artifacts
 .pytest_cache/

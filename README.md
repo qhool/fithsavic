@@ -17,6 +17,32 @@ This project transforms Fithsavic romanization into writing (SVG) and audio outp
    pip install -r requirements.txt
    ```
 
+## Hybrid Python + Conda Setup
+The main repo workflow currently uses the project `venv`, while FEniCSx-based simulation work uses a separate Conda environment.
+
+Machine-local Conda settings are stored in:
+- `fithsavic.local.toml`
+
+Current local keys:
+```toml
+[conda]
+miniforge_path = "/home/josh/miniforge3"
+env_name = "fithsavic-fenicsx"
+```
+
+That file is intentionally gitignored because the Miniforge path is user/machine-specific.
+
+Activate the Conda env with:
+```bash
+source ~/miniforge3/etc/profile.d/conda.sh
+conda activate fithsavic-fenicsx
+```
+
+Run one-off commands inside the env with:
+```bash
+~/miniforge3/bin/conda run -n fithsavic-fenicsx python ...
+```
+
 ## Usage
 - Sample dialogue input is available at `examples/sample_dialogue.fir`.
 - A two-speaker score template is available at `examples/sample_score_template.json`.
