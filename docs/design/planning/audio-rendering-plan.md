@@ -14,7 +14,7 @@ The main goal is to move from a symbolic score renderer to a physiology-aware re
 
 - The score pipeline now produces [`FitherScoreV2`](../../../src/schemas/score.py).
 - A separate [`VocalMotorControl`](../../../src/schemas/vocal_motor.py) schema exists, but there is no translator from score to vocal motor yet.
-- The current [`audio_renderer.py`](../../../src/audio_renderer.py) is still effectively a score-to-MIDI renderer with a simple fallback WAV synthesizer.
+- The current [`renderer.py`](../../../src/speech/renderer.py) is still effectively a score-to-MIDI renderer with a simple fallback WAV synthesizer.
 - Shared speaker metadata lives in [`speaker.py`](../../../src/schemas/speaker.py), including optional `characteristic_tune`.
 - Shared expression and signal machinery lives in [`common.py`](../../../src/schemas/common.py), with SymPy-backed `Signal` realization.
 - The current vocal-motor schema is intentionally small and does not yet encode every non-time-varying acoustic parameter, subtitle carry-through, or provenance field that the new renderer will likely need.
@@ -189,7 +189,7 @@ Work:
 - Defer speaker-level variability specifications to a later pass.
 
 Recommended implementation shape:
-- a pure translation module, likely `src/score_to_vocal_motor.py`
+- a pure translation module, likely `src/pipeline/score_to_vocal_motor.py`
 - deterministic functions returning schema-valid `VocalMotorControl`
 - a small configuration object for renderer assumptions that are not in the score itself
 
@@ -268,7 +268,7 @@ Work:
   - per-channel control traces
 
 Recommended implementation shape:
-- `src/acoustic_simulator.py`
+- `src/speech/acoustic_simulator.py`
 - explicit render settings object
 - offline render entry point returning buffers and optional diagnostics
 
@@ -309,7 +309,7 @@ Goal:
 - Move user-facing tools onto the new renderer while preserving a staged fallback story.
 
 Work:
-- Replace or wrap the current `audio_renderer.py` entry points.
+- Replace or wrap the current `src/speech/renderer.py` entry points.
 - Update `firtool` to support:
   - score-only export
   - vocal-motor export
@@ -342,14 +342,14 @@ Exit criteria:
 
 ## Proposed Module Boundaries
 
-- `src/score_to_vocal_motor.py`
+- `src/pipeline/score_to_vocal_motor.py`
   - score-to-motor translation
-- `src/vocal_motor_compiler.py`
+- `src/speech/vocal_motor_compiler.py`
   - symbolic expansion, lowering, compilation, and shared-library generation
-- `src/acoustic_simulator.py`
+- `src/speech/acoustic_simulator.py`
   - `dlopen` of compiled controls and audio rendering
-- `src/render_pipeline.py`
-  - orchestration, caching, diagnostics, CLI-facing entry points
+- `src/cli/firtool.py`
+  - orchestration, export flow, and CLI-facing entry points
 - existing schema modules remain the data contracts, with a future shared chunk definition likely living in `src/schemas/common.py`
 
 ## Recommended Testing Strategy
@@ -433,7 +433,7 @@ Exit criteria:
 2. Draft the shared chunk definition for score and vocal motor, including subtitle and metadata fields.
 3. Draft speaker schema additions for pitch-to-tension, pitch-to-adduction/abduction, and clack profile data.
 4. Define the initial approved `fvmath` function library for variability and modulation.
-5. Implement `src/score_to_vocal_motor.py` for a minimal deterministic translation pass.
+5. Implement `src/pipeline/score_to_vocal_motor.py` for a minimal deterministic translation pass.
 6. Add one fixture pair: score fixture and expected vocal-motor fixture.
 7. Defer the final `.so` ABI draft until the simulation system is chosen.
 
