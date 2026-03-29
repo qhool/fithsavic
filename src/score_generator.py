@@ -29,18 +29,11 @@ from src.speech_models import (
     SubtitleBlock,
     TokenSpan,
     TuneAnchorPoint,
+    WidthClass,
     WhistleTimbre,
+    width_class_semitones,
 )
 from src.tune_variation import TuneVariationProfile, vary_tune
-
-
-WIDTH_INTERVALS = {
-    0: 0,
-    1: 3,
-    2: 5,
-    3: 7,
-    4: 12,
-}
 
 
 @dataclass
@@ -470,7 +463,7 @@ def generate_score_from_parsed_dialogue(
         lower_notes: list[NoteEvent] = []
         clacks: list[ClackEvent] = []
         interval_stream = [
-            WIDTH_INTERVALS[int(syllable["widthLevel"])]
+            width_class_semitones(WidthClass(int(syllable["widthLevel"])))
             for word in words
             for syllable in word.get("syllables", [])
         ]

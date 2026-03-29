@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import IntEnum
 from typing import Callable
 
 import sympy as sp
@@ -57,6 +58,7 @@ from src.schemas.speaker import (
     WhistleTimbreData,
     inline_speakers,
 )
+from src.schemas.writing import ClusterSpecData, ClusterSpecDocumentData, OnsetSpecData, RadialSpecData
 from src.schemas.vocal_motor import (
     ChannelsData,
     ClackEventData as VocalMotorClackEventData,
@@ -106,6 +108,115 @@ SpeakerFileRef = SpeakerDefinitionsFileRefData
 
 VocalMotorClackEvent = VocalMotorClackEventData
 Meta = MetaData
+
+
+class WidthClass(IntEnum):
+    UNISON = 0
+    MINOR_THIRD = 1
+    PERFECT_FOURTH = 2
+    PERFECT_FIFTH = 3
+    OCTAVE = 4
+
+
+_WIDTH_CLASS_SEMITONES = {
+    WidthClass.UNISON: 0,
+    WidthClass.MINOR_THIRD: 3,
+    WidthClass.PERFECT_FOURTH: 5,
+    WidthClass.PERFECT_FIFTH: 7,
+    WidthClass.OCTAVE: 12,
+}
+
+_WIDTH_CLASS_RATIOS = {
+    WidthClass.UNISON: (1, 1),
+    WidthClass.MINOR_THIRD: (6, 5),
+    WidthClass.PERFECT_FOURTH: (4, 3),
+    WidthClass.PERFECT_FIFTH: (3, 2),
+    WidthClass.OCTAVE: (2, 1),
+}
+
+
+def width_class_semitones(width: WidthClass | int) -> int:
+    cls = WidthClass(int(width))
+    return _WIDTH_CLASS_SEMITONES[cls]
+
+
+def width_class_ratio(width: WidthClass | int) -> tuple[int, int]:
+    cls = WidthClass(int(width))
+    return _WIDTH_CLASS_RATIOS[cls]
+
+
+@dataclass(frozen=True)
+class RadialSpec:
+    onset_type: str = "none"
+    curvature: str = "straight"
+    separation_indicator: int = 0
+
+    @classmethod
+    def from_schema(cls, radial: RadialSpecData) -> "RadialSpec":
+        onset = radial.onset.onsetType if isinstance(radial.onset, OnsetSpecData) else radial.onset
+        separation_indicator = radial.separationIndicator
+        if separation_indicator is None and radial.lengthClass is not None:
+            separation_indicator = radial.lengthClass - 1
+        if separation_indicator is None:
+            raise ValueError("radial spec must define separationIndicator or lengthClass")
+        return cls(
+            onset_type=onset,
+            curvature=radial.curvature,
+            separation_indicator=separation_indicator,
+        )
+
+    def to_logical_radial(self) -> dict[str, object]:
+        return {
+            "type": "radial",
+            "onset": {"type": "onset", "onsetType": self.onset_type},
+            "curvature": self.curvature,
+            "separationIndicator": self.separation_indicator,
+        }
+
+
+@dataclass(frozen=True)
+class ClusterSpec:
+    id: str
+    radials: list[RadialSpec]
+
+    @classmethod
+    def from_schema(cls, cluster: ClusterSpecData) -> "ClusterSpec":
+        return cls(
+            id=cluster.id,
+            radials=[RadialSpec.from_schema(radial) for radial in cluster.radials],
+        )
+
+    def to_logical_cluster(self) -> dict[str, object]:
+        return {
+            "type": "cluster",
+            "id": self.id,
+            "anchor": {"type": "anchor", "shape": "dot"},
+            "radials": [radial.to_logical_radial() for radial in self.radials],
+        }
+
+
+def cluster_specs_from_schema(document: ClusterSpecDocumentData) -> list[ClusterSpec]:
+    return [ClusterSpec.from_schema(cluster) for cluster in document.root]
+
+
+def cluster_specs_from_data(data: object) -> list[ClusterSpec]:
+    if isinstance(data, dict) and "clusters" in data:
+        cluster_defs = []
+        for index, cluster in enumerate(data["clusters"]):
+            cluster_payload = dict(cluster)
+            cluster_payload.setdefault("id", f"cluster_{index + 1}")
+            cluster_defs.append(cluster_payload)
+        return cluster_specs_from_schema(ClusterSpecDocumentData.model_validate(cluster_defs))
+
+    if isinstance(data, list):
+        cluster_defs = []
+        for index, cluster in enumerate(data):
+            cluster_payload = dict(cluster)
+            cluster_payload.setdefault("id", f"cluster_{index + 1}")
+            cluster_defs.append(cluster_payload)
+        return cluster_specs_from_schema(ClusterSpecDocumentData.model_validate(cluster_defs))
+
+    raise ValueError("JSON DSL must be an object with 'clusters' or a list")
 
 
 def _parse_raw_expression(expr: str) -> sp.Expr:

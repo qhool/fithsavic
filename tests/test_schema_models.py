@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.schemas.score import FitherScoreV2Data
 from src.schemas.vocal_motor import VocalMotorControlData
+from src.schemas.writing import ClusterSpecDocumentData
+from src.speech_models import cluster_specs_from_data
 
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -173,3 +175,43 @@ def test_vocal_motor_accepts_external_speaker_reference():
     control = VocalMotorControlData.model_validate(payload)
 
     assert control.speakers.path == "tests/fixtures/shared_speakers.json"
+
+
+def test_writing_schema_accepts_cluster_documents_with_legacy_length_class():
+    payload = {
+        "clusters": [
+            {
+                "id": "C1",
+                "radials": [
+                    {
+                        "onset": "soft",
+                        "curvature": "cw",
+                        "lengthClass": 3,
+                    }
+                ],
+            }
+        ]
+    }
+
+    document = ClusterSpecDocumentData.model_validate(payload)
+    clusters = cluster_specs_from_data(payload)
+
+    assert document.root[0].id == "C1"
+    assert clusters[0].radials[0].separation_indicator == 2
+
+
+def test_writing_schema_rejects_radial_without_indicator_or_length_class():
+    payload = [
+        {
+            "id": "C1",
+            "radials": [
+                {
+                    "onset": "soft",
+                    "curvature": "cw",
+                }
+            ],
+        }
+    ]
+
+    with pytest.raises(ValidationError):
+        ClusterSpecDocumentData.model_validate(payload)

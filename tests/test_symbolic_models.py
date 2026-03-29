@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.schemas.score import FitherScoreV2Data
-from src.speech_models import Score, Signal
+from src.speech_models import Score, Signal, WidthClass, width_class_ratio, width_class_semitones
 
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -43,3 +43,17 @@ def test_symbolic_score_roundtrips_schema():
     assert roundtripped.chunks[0].expression[1].signal.evaluate(roundtripped.expression_context, t=0.2) == pytest.approx(
         score.chunks[0].expression[1].signal.evaluate(score.expression_context, t=0.2)
     )
+
+
+def test_width_class_helpers_define_canonical_interval_semantics():
+    assert width_class_semitones(WidthClass.UNISON) == 0
+    assert width_class_semitones(WidthClass.MINOR_THIRD) == 3
+    assert width_class_semitones(WidthClass.PERFECT_FOURTH) == 5
+    assert width_class_semitones(WidthClass.PERFECT_FIFTH) == 7
+    assert width_class_semitones(WidthClass.OCTAVE) == 12
+
+    assert width_class_ratio(WidthClass.UNISON) == (1, 1)
+    assert width_class_ratio(WidthClass.MINOR_THIRD) == (6, 5)
+    assert width_class_ratio(WidthClass.PERFECT_FOURTH) == (4, 3)
+    assert width_class_ratio(WidthClass.PERFECT_FIFTH) == (3, 2)
+    assert width_class_ratio(WidthClass.OCTAVE) == (2, 1)

@@ -62,3 +62,23 @@ def test_firtool_generates_outputs_for_input(tmp_path: Path):
     for path in track_wavs + track_midis + track_labels:
         assert path.exists(), f"Missing expected track output: {path}"
         assert path.stat().st_size > 0, f"Track output is empty: {path}"
+
+
+def test_firtool_writing_subcommand_generates_svg(tmp_path: Path):
+    out_dir = tmp_path / "generated"
+    input_path = tmp_path / "tiny.dsl"
+    input_path.write_text(
+        '[{"id":"C1","radials":[{"onset":"soft","curvature":"cw","separationIndicator":2}]}]',
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        [str(ROOT / "firtool"), "writing", str(input_path), "--out-dir", str(out_dir)],
+        check=True,
+        cwd=str(ROOT),
+    )
+
+    output_path = out_dir / "tiny.svg"
+    assert output_path.exists()
+    assert output_path.stat().st_size > 0
+    assert "<svg" in output_path.read_text(encoding="utf-8")
