@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import mido
 
-from src.audio.renderer import _contour_end_interval, write_score_to_midi
+from src.speech.renderer import _contour_end_interval, write_score_to_midi
 from src.pipeline.score_generation import generate_score_from_dialogue_text
 
 

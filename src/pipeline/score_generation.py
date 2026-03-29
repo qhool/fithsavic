@@ -32,7 +32,7 @@ from src.core.speech_models import (
     load_speaker_definitions_file,
     width_class_semitones,
 )
-from src.audio.tune_variation import TuneVariationProfile, vary_tune
+from src.speech.tune_variation import TuneVariationProfile, vary_tune
 
 
 @dataclass

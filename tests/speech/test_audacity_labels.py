@@ -3,7 +3,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.audio.audacity_labels import labels_from_score
+from src.speech.audacity_labels import labels_from_score
 from src.pipeline.score_generation import generate_score_from_dialogue_text
 
 

@@ -11,14 +11,14 @@ from typing import Any, Dict, List
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.audio.renderer import (
+from src.speech.renderer import (
     AudioRenderOptions,
     render_midi_to_wav,
     render_wav_to_mp3,
     write_score_to_midi,
     write_score_tracks_to_wav,
 )
-from src.audio.audacity_labels import write_audacity_labels
+from src.speech.audacity_labels import write_audacity_labels
 from src.core.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
 from src.core.speech_models import SpeakerFileRef, load_score_file
 from src.pipeline.score_generation import generate_score_from_parsed_dialogue

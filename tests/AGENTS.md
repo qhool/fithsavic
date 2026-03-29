@@ -9,11 +9,11 @@ This file applies to `tests/`.
 - Add regression coverage for any bug fix or refactor that changes translation/rendering behavior.
 
 ## High-Value Test Files
-- `test_schema_models.py`: schema compatibility and validation
+- `core/test_schema_models.py`: schema compatibility and validation
 - `test_signal_symbolics.py`: signal/context symbolic behavior
-- `test_score_generator.py`: dialogue -> score behavior
-- `test_score_to_vocal_motor.py`: score -> vocal motor translation
-- `test_audio_renderer.py`: score rendering output behavior
+- `pipeline/test_score_generation.py`: dialogue -> score behavior
+- `pipeline/test_score_to_vocal_motor.py`: score -> vocal motor translation
+- `speech/test_renderer.py`: score rendering output behavior
 
 ## Commands
 - Full suite: `./.venv/bin/python -m pytest`

@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.core.speech_models import CharacteristicTune
-from src.audio.tune_variation import TuneVariationProfile, generate_tune_variants, vary_tune
+from src.speech.tune_variation import TuneVariationProfile, generate_tune_variants, vary_tune
 
 
 def _make_tune(contour: str, points):

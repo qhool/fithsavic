@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.audio.acoustic_simulator import build_stub_simulator, render_vocal_motor_to_wav
-from src.audio.vocal_motor_compiler import STUB_SIGNAL_PERIODS
+from src.speech.acoustic_simulator import build_stub_simulator, render_vocal_motor_to_wav
+from src.speech.vocal_motor_compiler import STUB_SIGNAL_PERIODS
 from src.core.speech_models import VocalMotor
 from src.schemas.vocal_motor import VocalMotorControlData
 
