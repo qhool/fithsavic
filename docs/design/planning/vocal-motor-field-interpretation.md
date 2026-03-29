@@ -2,7 +2,7 @@
 
 ## Status
 
-This is a Phase 0 working interpretation of the current [`VocalMotorControl`](../src/schemas/vocal_motor.py) schema.
+This is a Phase 0 working interpretation of the current [`VocalMotorControl`](../../../src/schemas/vocal_motor.py) schema.
 
 It is not yet a formal specification. It records:
 
@@ -45,7 +45,7 @@ Under this interpretation:
 
 ## Intended Symbolic Semantics
 
-The schema should be treated as allowing the full symbolic system already defined in [`common.py`](../src/schemas/common.py):
+The schema should be treated as allowing the full symbolic system already defined in [`common.py`](../../../src/schemas/common.py):
 
 - scalar numeric signals
 - scalar symbolic expressions
@@ -74,7 +74,7 @@ Interpretation:
 ## `meta`
 
 Current type:
-- [`Meta`](../src/schemas/vocal_motor.py)
+- [`Meta`](../../../src/schemas/vocal_motor.py)
 
 Interpretation:
 - global interpretation contract for time and control-value semantics
@@ -83,7 +83,7 @@ Interpretation:
 ## `expression_context`
 
 Current type:
-- [`ExpressionContext`](../src/schemas/common.py)
+- [`ExpressionContext`](../../../src/schemas/common.py)
 
 Interpretation:
 - the symbolic namespace for all vocal-motor signals
@@ -94,7 +94,7 @@ Interpretation:
 ## `speakers`
 
 Current type:
-- shared speaker definitions or external speaker file reference from [`speaker.py`](../src/schemas/speaker.py)
+- shared speaker definitions or external speaker file reference from [`speaker.py`](../../../src/schemas/speaker.py)
 
 Interpretation:
 - speaker identity plus non-time-varying simulation parameters
@@ -123,7 +123,7 @@ Deferred:
 ## `chunks`
 
 Current type:
-- list of [`VocalMotorChunk`](../src/schemas/vocal_motor.py)
+- list of [`VocalMotorChunk`](../../../src/schemas/vocal_motor.py)
 
 Interpretation:
 - the primary timed control units

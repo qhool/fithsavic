@@ -7,15 +7,18 @@ This file applies to `docs/`.
 Docs here mix reference material and working design notes. Keep the distinction clear.
 
 ## Conventions
-- Stable reference docs belong under topical subdirectories like `language/`, `writing/`, `biology/`, and `lexicon/`.
-- Active planning and design notes can live at the top level of `docs/`.
+- Stable reference docs belong under `reference/`.
+- Active planning notes belong under `design/planning/`.
+- Keep `api/` reserved for contract, entry-point, and file-format docs.
 - Prefer updating existing planning docs when extending an active thread instead of creating overlapping notes.
 
 ## Current Planning Documents
-- `Audio-Rendering-Plan.md`
-- `Vocal-Motor-Field-Interpretation.md`
-- `Shared-Chunk-Schema-Draft.md`
-- `Speaker-Simulation-Metadata-Draft.md`
+- `design/planning/audio-rendering-plan.md`
+- `design/planning/vocal-motor-field-interpretation.md`
+- `design/planning/shared-chunk-schema.md`
+- `design/planning/speaker-simulation-metadata.md`
+- `design/planning/compiled-vocal-motor-toolkit-integration.md`
+- `design/planning/acoustics/Acoustic-Simulation-Design.tex`
 
 ## Editing Guidance
 - Keep docs aligned with the current runtime/schema split.

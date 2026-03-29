@@ -86,9 +86,9 @@ spoken structure
 
 If you are new to the project, the most useful reading order is:
 
-1. `biology/` for the species body plan and sound-production constraints
-2. `language/Fither-Spoken-Language.md` for the core phonological system
-3. `language/Romanization.md` and `language/Tune-prosody.md` for transcription and discourse marking
-4. `writing/writing_system.md` for the visual script
-5. `language/Fither-Score-Format.md` for structured synthesis/rendering data
-6. `lexicon/` for roots, semantic primitives, and conceptual inventories
+1. `reference/biology/` for the species body plan and sound-production constraints
+2. `reference/language/Fither-Spoken-Language.md` for the core phonological system
+3. `reference/language/Romanization.md` and `reference/language/Tune-prosody.md` for transcription and discourse marking
+4. `reference/writing/writing_system.md` for the visual script
+5. `reference/language/Fither-Score-Format.md` for structured synthesis/rendering data
+6. `reference/lexicon/` for roots, semantic primitives, and conceptual inventories

@@ -1,0 +1,423 @@
+% !TEX program = pdflatex
+% !TEX root = Acoustic-Simulation-Design.tex
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{hyperref}
+
+\title{Acoustic Simulation Design}
+\author{Fithsavic design note}
+\date{March 28, 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This document chooses the first acoustic-simulation target for the new
+\texttt{score -> vocal motor -> compiled controls -> audio} pipeline. The
+recommended first pass is an offline, deterministic, reduced-order
+source-filter simulator rather than a full biomechanical or finite-element
+solver. The model is designed to consume compiled
+\texttt{VocalMotorControl} channels directly, preserve chunk timing, expose
+diagnostics, and leave room for later replacement of individual stages with
+higher-fidelity physics.
+\end{abstract}
+
+\section{Relation To Existing Planning Docs}
+
+This note is the missing ``simulation system'' choice deferred by
+\texttt{Audio-Rendering-Plan.md}. It complements, rather than replaces, the
+existing planning notes:
+\begin{itemize}
+    \item \texttt{Audio-Rendering-Plan.md}: pipeline phases and module boundaries
+    \item \texttt{Vocal-Motor-Field-Interpretation.md}: control semantics
+    \item \texttt{Speaker-Simulation-Metadata-Draft.md}: static speaker parameters
+\end{itemize}
+
+The main design decision is:
+\[
+\text{compiled motor controls} \rightarrow
+\text{reduced source model} \rightarrow
+\text{time-varying tract filter} \rightarrow
+\text{PCM audio}.
+\]
+
+\section{Goals}
+
+The first simulator should:
+\begin{itemize}
+    \item accept the current vocal-motor channel set without inventing a separate control language
+    \item stay deterministic and suitable for regression tests
+    \item produce inspectable intermediate signals
+    \item support multiple overlapping speakers on the absolute timeline
+    \item make later upgrades to source physics or tract acoustics possible without changing the score-to-motor contract
+\end{itemize}
+
+The first simulator should not try to be a full anatomical solver. In
+particular, it should not require a three-dimensional FEniCSx cavity solve in
+the initial implementation.
+
+\section{Inputs}
+
+For each speaker-local chunk $c$, the compiled control bundle exposes normalized
+signals on local time $\tau \in [0, D_c]$:
+\[
+\hat{\mathbf{u}}_c(\tau) =
+\big[
+\hat{r}_p,\,
+\hat{r}_e,\,
+\hat{r}_b,\,
+\hat{T}_L,\,
+\hat{M}_L,\,
+\hat{A}_L,\,
+\hat{T}_R,\,
+\hat{M}_R,\,
+\hat{A}_R,\,
+\hat{\ell},\,
+\hat{q}_p,\,
+\hat{q}_r,\,
+\hat{q}_e,\,
+\hat{q}_d,\,
+\hat{q}_a,\,
+\hat{q}_t,\,
+\hat{j}
+\big]^\top,
+\]
+where:
+\begin{itemize}
+    \item $(\hat{r}_p,\hat{r}_e,\hat{r}_b)$ are respiratory drive, expiratory drive, and inspiratory brake
+    \item $(\hat{T}_i,\hat{M}_i,\hat{A}_i)$ are labial tension, medial adduction, and lateral abduction for syrinx side $i \in \{L,R\}$
+    \item $\hat{\ell}$ is upper-tract laryngeal aperture
+    \item $(\hat{q}_p,\hat{q}_r,\hat{q}_e,\hat{q}_d,\hat{q}_a,\hat{q}_t)$ are tongue controls
+    \item $\hat{j}$ is jaw position
+\end{itemize}
+
+Clacks remain event data:
+\[
+\mathcal{K}_c = \{(\tau_m, d_m)\}_{m=1}^{N_c},
+\]
+with event time $\tau_m$ and normalized closure drive $d_m$.
+
+\section{Absolute-Time Assembly}
+
+Let chunk $c$ for speaker $s$ start at absolute time $t_c$ with duration $D_c$.
+Because chunks for the same speaker do not overlap, the speaker control vector
+on absolute time is
+\[
+\mathbf{u}_s(t) =
+\sum_{c \in \mathcal{C}_s}
+\mathbf{1}_{[t_c,\, t_c + D_c)}(t)\,
+\hat{\mathbf{u}}_c(t - t_c),
+\]
+where $\mathbf{1}$ is the indicator function.
+
+The simulator should preserve this structure rather than flattening speakers
+together early. Each speaker is rendered independently and mixed only at the end.
+
+\section{Control Smoothing}
+
+Compiled controls may be piecewise or symbolic. The simulator should apply a
+small amount of first-order smoothing to channels that would otherwise click or
+jump unrealistically:
+\[
+\tau_x \dot{x}(t) = \hat{x}(t) - x(t).
+\]
+
+This gives one filtered state per smoothed channel. In discrete time with sample
+interval $h$:
+\[
+x[n+1] = \alpha_x x[n] + (1-\alpha_x)\hat{x}[n],
+\qquad
+\alpha_x = e^{-h/\tau_x}.
+\]
+
+Different channels can use different time constants. For example:
+\begin{itemize}
+    \item smaller $\tau_x$ for tension and adduction
+    \item larger $\tau_x$ for jaw and tongue posture
+    \item no smoothing for explicit clack event times
+\end{itemize}
+
+\section{Source Model}
+
+\subsection{Respiratory Pressure}
+
+The reduced source model begins with an effective sub-syringeal pressure:
+\[
+P_{\mathrm{sub}}(t) =
+P_{\max}
+\left[
+\alpha_p r_p(t) + \alpha_e r_e(t) - \alpha_b r_b(t)
+\right]_+,
+\]
+where $[x]_+ = \max(x,0)$.
+
+This is intentionally pragmatic. It maps normalized respiratory drives into a
+single pressure-like scalar without pretending that the current control schema
+resolves full air-sac dynamics.
+
+\subsection{Per-Side Tonal Gate}
+
+For each syrinx side $i \in \{L,R\}$, define a whistle gate
+\[
+g_i(t) = \sigma\!\left(
+\beta_m M_i(t) - \beta_a A_i(t) + \beta_p P_{\mathrm{sub}}(t) - \theta_i
+\right),
+\]
+where $\sigma(x) = (1 + e^{-x})^{-1}$.
+
+The intent is simple:
+\begin{itemize}
+    \item medial adduction promotes tonal excitation
+    \item lateral abduction suppresses it
+    \item increased pressure helps sustain oscillation
+\end{itemize}
+
+\subsection{Pitch From Tension}
+
+The simulator should interpret labial tension as the immediate source-frequency
+control. A practical first-pass mapping is exponential in normalized tension:
+\[
+f_i(t) = f_{i,\mathrm{ref}}
+2^{\gamma_i (T_i(t) - T_{i,\mathrm{ref}})}.
+\]
+
+This keeps pitch positive and gives an approximately logarithmic response, which
+matches pitch perception better than a linear-in-Hz rule.
+
+Later implementations can replace this with a richer inverse or biomechanical
+map without changing the upstream interface.
+
+\subsection{Per-Side Tonal Amplitude}
+
+Let the tonal source amplitude for side $i$ be
+\[
+B_i(t) = G_i P_{\mathrm{sub}}(t) g_i(t).
+\]
+
+The tonal waveform is then
+\[
+s_i(t) = B_i(t)\sin(\phi_i(t)),
+\qquad
+\dot{\phi}_i(t) = 2\pi f_i(t).
+\]
+
+This yields two independently controlled whistle-like partials, which is enough
+to represent the dual-tone structure in the first pass.
+
+\section{Turbulence And Breath Noise}
+
+The first simulator should include a broadband component driven by abduction and
+tract aperture:
+\[
+g_n(t) =
+\sigma\!\left(
+\eta_a \bar{A}(t) + \eta_\ell \ell(t) + \eta_p P_{\mathrm{sub}}(t) - \theta_n
+\right),
+\qquad
+\bar{A}(t) = \frac{A_L(t) + A_R(t)}{2}.
+\]
+
+Noise amplitude is
+\[
+B_n(t) = G_n P_{\mathrm{sub}}(t) g_n(t).
+\]
+
+With a zero-mean white-noise driver $\xi(t)$ passed through a simple shaping
+filter $H_n$, the turbulence signal is
+\[
+s_n(t) = B_n(t) (H_n \ast \xi)(t).
+\]
+
+The exact choice of $H_n$ can stay implementation-defined in the first pass. A
+short band-pass or high-pass shaping filter is enough to avoid flat white noise.
+
+\section{Clack Transients}
+
+Each clack event becomes an injected transient centered on its absolute event
+time $t_m$. A useful first model is a small bank of damped sinusoids:
+\[
+h_m(\tau) =
+\mathbf{1}_{[0,\infty)}(\tau)\,
+d_m
+\sum_{r=1}^{R}
+\kappa_r
+e^{-\tau / \lambda_r}
+\sin(2\pi \nu_r \tau),
+\]
+where $\tau = t - t_m$.
+
+The total clack contribution is
+\[
+s_c(t) = \sum_m h_m(t - t_m).
+\]
+
+Speaker clack metadata should set the parameter scales:
+\begin{itemize}
+    \item \texttt{speed\_scale} modifies onset sharpness
+    \item \texttt{hardness\_scale} modifies modal frequencies and overall gain
+    \item \texttt{damping\_scale} modifies $\lambda_r$
+    \item \texttt{contact\_width\_ms} can widen the transient envelope
+\end{itemize}
+
+This is intentionally an impact model, not a rigid-body simulation.
+
+\section{Upper-Tract Filter}
+
+Let the raw excitation be
+\[
+x(t) = s_L(t) + s_R(t) + s_n(t) + s_c(t).
+\]
+
+The tract stage should begin as a small bank of time-varying second-order
+resonators. For resonator $k$:
+\[
+\ddot{y}_k(t) +
+\frac{\omega_k(t)}{Q_k(t)} \dot{y}_k(t) +
+\omega_k^2(t) y_k(t)
+=
+b_k \omega_k^2(t) x(t).
+\]
+
+The audible output for one speaker is
+\[
+y_s(t) = \sum_{k=1}^{K} y_k(t).
+\]
+
+\subsection{Resonator Parameterization}
+
+Resonant frequencies should depend on the tract controls through a low-order
+affine map:
+\[
+F_k(t) =
+F_{k,0}
++ a_{k,\ell}\ell(t)
++ a_{k,p}(q_p(t) - q_r(t))
++ a_{k,e}(q_e(t) - q_d(t))
++ a_{k,a} q_a(t)
++ a_{k,t} q_t(t)
++ a_{k,j} j(t),
+\]
+with
+\[
+\omega_k(t) = 2\pi F_k(t).
+\]
+
+Likewise, damping can vary with aperture and jaw opening:
+\[
+Q_k^{-1}(t) =
+Q_{k,0}^{-1}
++ c_{k,\ell}\ell(t)
++ c_{k,j}j(t).
+\]
+
+This gives the simulator a controllable color space without requiring a
+full-dimensional tract mesh in the initial implementation.
+
+\section{Speaker Mixing}
+
+Each speaker is rendered independently:
+\[
+y_{\mathrm{mix}}(t) = \sum_{s \in \mathcal{S}} g_s y_s(t),
+\]
+where $g_s$ is a speaker gain or pan-derived scalar chosen by the renderer.
+
+Keeping per-speaker renders separate is important for diagnostics, caching, and
+future stem export.
+
+\section{Numerical Scheme}
+
+The recommended first implementation is sample-based offline synthesis at a
+fixed rate $F_s$.
+
+At each sample:
+\begin{enumerate}
+    \item evaluate active compiled controls at local time
+    \item update smoothed control states
+    \item compute source parameters $P_{\mathrm{sub}}$, $g_i$, $f_i$, and $B_i$
+    \item advance per-side oscillator phases
+    \item synthesize tonal, noise, and clack excitation
+    \item step the resonator bank
+    \item emit per-speaker output and diagnostics
+\end{enumerate}
+
+Nothing in this design requires real-time execution. Deterministic offline
+rendering is the correct first target.
+
+\section{Compiled-Control Contract}
+
+This design still supports the previously chosen compiled-control stage. The
+simulator only needs numeric channel evaluation over local time:
+\[
+\texttt{value} = f_{\mathrm{channel}}(\tau).
+\]
+
+The final shared-library ABI can still vary, but the simulator-facing contract
+should at least support:
+\begin{itemize}
+    \item lookup by speaker, chunk, and channel
+    \item evaluation of scalar channel values for local time $\tau$
+    \item retrieval of chunk duration and event lists
+    \item deterministic behavior for identical inputs
+\end{itemize}
+
+The simulator should not need to understand symbolic expressions directly.
+
+\section{Diagnostics}
+
+The first simulator should emit more than final PCM. Useful first-class
+diagnostics are:
+\begin{itemize}
+    \item per-speaker mixed output
+    \item per-speaker source-only output
+    \item left and right tonal source stems
+    \item turbulence stem
+    \item clack stem
+    \item resonator parameter traces $F_k(t)$ and $Q_k(t)$
+    \item control traces after smoothing
+\end{itemize}
+
+This observability is what will let the repository distinguish translation bugs
+from source-model bugs and tract-model bugs.
+
+\section{Static Speaker Parameters Needed}
+
+The current speaker draft already covers part of the required metadata. The
+reduced simulator also needs a static calibration block per speaker, likely
+outside the symbolic control layer:
+\begin{itemize}
+    \item reference frequencies $f_{i,\mathrm{ref}}$
+    \item tension-to-frequency slopes $\gamma_i$
+    \item source gains $G_i$ and $G_n$
+    \item gate thresholds $\theta_i$ and $\theta_n$
+    \item baseline resonator frequencies $F_{k,0}$
+    \item baseline resonator quality factors $Q_{k,0}$
+    \item clack modal frequencies $\nu_r$ and decay constants $\lambda_r$
+\end{itemize}
+
+These belong conceptually with speaker simulation metadata, not with the
+time-varying chunk controls.
+
+\section{Upgrade Path}
+
+This design is deliberately modular:
+\begin{itemize}
+    \item the tonal source equations can later be replaced by a more physical syrinx model
+    \item the resonator bank can later be replaced by a waveguide or finite-element tract solver
+    \item the clack transient bank can later be replaced by a contact mechanics model
+\end{itemize}
+
+As long as the simulator still consumes the same compiled control channels, the
+score-to-motor and control-compilation layers do not need to change.
+
+\section{Recommendation}
+
+The repository should treat this reduced source-filter design as the Phase 4
+reference simulator target. It is substantially more principled than the current
+MIDI-oriented renderer, but still small enough to implement and test with the
+present schema and documentation state.
+
+\end{document}
