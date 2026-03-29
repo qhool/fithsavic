@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import Any, Dict, List
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.audio_renderer import (
@@ -19,15 +19,15 @@ from src.audio_renderer import (
     write_score_tracks_to_wav,
 )
 from src.audacity_labels import write_audacity_labels
-from src.dsl_parser import parse_dsl
-from src.layout_engine import layout_clusters_columns, layout_glyphs
 from src.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
-from src.romanization_to_glyph import dialogue_ast_to_clusters, romanization_ast_to_clusters
 from src.schemas.score import FitherScoreV2Data
 from src.score_generator import generate_score_from_parsed_dialogue
 from src.score_to_vocal_motor import translate_score_to_vocal_motor
 from src.speech_models import SpeakerFileRef, load_score_file
-from src.svg_renderer import render_svg
+from src.writing.dsl import parse_dsl
+from src.writing.glyph_projection import dialogue_ast_to_clusters, romanization_ast_to_clusters
+from src.writing.layout import layout_clusters_columns, layout_glyphs
+from src.writing.svg import render_svg
 
 
 def _resolve_inputs(raw_inputs: List[str], *, suffix: str | None = None) -> List[Path]:

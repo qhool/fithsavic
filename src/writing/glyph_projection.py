@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.dsl_parser import build_cluster
+from src.writing.dsl import build_cluster
 from src.romanization import (
     Dialogue,
     RomanizedText,

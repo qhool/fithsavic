@@ -1,16 +1,16 @@
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.layout_engine import layout_glyphs
+from src.writing.layout import layout_glyphs
 from src.romanization import parse_dialogue, parse_romanization
-from src.romanization_to_glyph import (
+from src.writing.glyph_projection import (
     dialogue_ast_to_clusters,
     parse_dialogue_to_clusters,
     romanization_ast_to_clusters,
 )
-from src.svg_renderer import render_svg
+from src.writing.svg import render_svg
 
 
 def test_romanization_ast_to_clusters_maps_syllables_to_radials():
