@@ -539,6 +539,22 @@ class Respiration:
     expiratory_drive: Signal
     inspiratory_brake: Signal
 
+    @classmethod
+    def from_schema(
+        cls,
+        respiration: RespirationData,
+        *,
+        context: ExpressionContextData,
+    ) -> "Respiration":
+        return cls(
+            air_sac_pressure_drive=Signal.from_schema(
+                respiration.air_sac_pressure_drive,
+                context=context,
+            ),
+            expiratory_drive=Signal.from_schema(respiration.expiratory_drive, context=context),
+            inspiratory_brake=Signal.from_schema(respiration.inspiratory_brake, context=context),
+        )
+
     def to_schema(self) -> RespirationData:
         return RespirationData(
             air_sac_pressure_drive=self.air_sac_pressure_drive.to_schema(),
@@ -553,6 +569,19 @@ class SyrinxSide:
     medial_adduction: Signal
     lateral_abduction: Signal
 
+    @classmethod
+    def from_schema(
+        cls,
+        side: SyrinxSideData,
+        *,
+        context: ExpressionContextData,
+    ) -> "SyrinxSide":
+        return cls(
+            labial_tension=Signal.from_schema(side.labial_tension, context=context),
+            medial_adduction=Signal.from_schema(side.medial_adduction, context=context),
+            lateral_abduction=Signal.from_schema(side.lateral_abduction, context=context),
+        )
+
     def to_schema(self) -> SyrinxSideData:
         return SyrinxSideData(
             labial_tension=self.labial_tension.to_schema(),
@@ -564,6 +593,17 @@ class SyrinxSide:
 @dataclass
 class UpperTract:
     laryngeal_aperture: Signal
+
+    @classmethod
+    def from_schema(
+        cls,
+        tract: UpperTractData,
+        *,
+        context: ExpressionContextData,
+    ) -> "UpperTract":
+        return cls(
+            laryngeal_aperture=Signal.from_schema(tract.laryngeal_aperture, context=context)
+        )
 
     def to_schema(self) -> UpperTractData:
         return UpperTractData(laryngeal_aperture=self.laryngeal_aperture.to_schema())
@@ -577,6 +617,22 @@ class Tongue:
     depression: Signal
     arching: Signal
     tip_constriction: Signal
+
+    @classmethod
+    def from_schema(
+        cls,
+        tongue: TongueData,
+        *,
+        context: ExpressionContextData,
+    ) -> "Tongue":
+        return cls(
+            protraction=Signal.from_schema(tongue.protraction, context=context),
+            retraction=Signal.from_schema(tongue.retraction, context=context),
+            elevation=Signal.from_schema(tongue.elevation, context=context),
+            depression=Signal.from_schema(tongue.depression, context=context),
+            arching=Signal.from_schema(tongue.arching, context=context),
+            tip_constriction=Signal.from_schema(tongue.tip_constriction, context=context),
+        )
 
     def to_schema(self) -> TongueData:
         return TongueData(
@@ -594,6 +650,18 @@ class Jaw:
     position: Signal
     clacks: list[VocalMotorClackEventData]
 
+    @classmethod
+    def from_schema(
+        cls,
+        jaw: JawData,
+        *,
+        context: ExpressionContextData,
+    ) -> "Jaw":
+        return cls(
+            position=Signal.from_schema(jaw.position, context=context),
+            clacks=[clack.model_copy(deep=True) for clack in jaw.clacks],
+        )
+
     def to_schema(self) -> JawData:
         return JawData(
             position=self.position.to_schema(),
@@ -609,6 +677,22 @@ class Channels:
     upper_tract: UpperTract
     tongue: Tongue
     jaw: Jaw
+
+    @classmethod
+    def from_schema(
+        cls,
+        channels: ChannelsData,
+        *,
+        context: ExpressionContextData,
+    ) -> "Channels":
+        return cls(
+            respiration=Respiration.from_schema(channels.respiration, context=context),
+            syrinx_left=SyrinxSide.from_schema(channels.syrinx_left, context=context),
+            syrinx_right=SyrinxSide.from_schema(channels.syrinx_right, context=context),
+            upper_tract=UpperTract.from_schema(channels.upper_tract, context=context),
+            tongue=Tongue.from_schema(channels.tongue, context=context),
+            jaw=Jaw.from_schema(channels.jaw, context=context),
+        )
 
     def to_schema(self) -> ChannelsData:
         return ChannelsData(
@@ -631,6 +715,24 @@ class VocalMotorChunk:
     subtitles: list[SubtitleBlockData]
     provenance: ChunkProvenanceData | None
     channels: Channels
+
+    @classmethod
+    def from_schema(
+        cls,
+        chunk: VocalMotorChunkData,
+        *,
+        context: ExpressionContextData,
+    ) -> "VocalMotorChunk":
+        return cls(
+            id=chunk.id,
+            speaker=chunk.speaker,
+            start=chunk.start,
+            duration=chunk.duration,
+            metadata=chunk.metadata.model_copy(deep=True),
+            subtitles=[subtitle.model_copy(deep=True) for subtitle in chunk.subtitles],
+            provenance=chunk.provenance.model_copy(deep=True) if chunk.provenance is not None else None,
+            channels=Channels.from_schema(chunk.channels, context=context),
+        )
 
     def to_schema(self) -> VocalMotorChunkData:
         return VocalMotorChunkData(
@@ -655,6 +757,29 @@ class VocalMotor:
     @property
     def format(self) -> str:
         return "fither-vocal-motor-control-v1"
+
+    @classmethod
+    def from_schema(cls, control: VocalMotorControlData) -> "VocalMotor":
+        expression_context = ExpressionContext.from_schema(control.expression_context)
+        inline = inline_speakers(control.speakers)
+        speakers = (
+            {speaker_id: Speaker.from_schema(speaker) for speaker_id, speaker in inline.items()}
+            if inline is not None
+            else (
+                control.speakers.model_copy(deep=True)
+                if control.speakers is not None
+                else None
+            )
+        )
+        return cls(
+            meta=control.meta.model_copy(deep=True),
+            expression_context=expression_context,
+            speakers=speakers,
+            chunks=[
+                VocalMotorChunk.from_schema(chunk, context=control.expression_context)
+                for chunk in control.chunks
+            ],
+        )
 
     def to_schema(self) -> VocalMotorControlData:
         if self.speakers is None:
