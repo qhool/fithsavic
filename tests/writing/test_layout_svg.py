@@ -1,3 +1,4 @@
+import json
 import math
 from pathlib import Path
 import sys
@@ -7,7 +8,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import pytest
 
 from src.writing.dsl import build_cluster
-from src.example_clusters import CLUSTERS
 from src.writing.layout import (
     MAX_SWING_DEG,
     RADIAL_LENGTH,
@@ -17,6 +17,11 @@ from src.writing.layout import (
     layout_glyphs,
 )
 from src.writing.svg import render_svg
+
+
+CLUSTERS = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "example_clusters.json").read_text(encoding="utf-8")
+)
 
 def test_layout_cluster_invariants():
     cluster = build_cluster("inv", CLUSTERS[0]["radials"])

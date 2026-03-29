@@ -32,8 +32,7 @@ from src.core.speech_models import (
     load_speaker_definitions_file,
     width_class_semitones,
 )
-from src.melody_variants import base_melody_tune, interpolate_tune_midi
-from src.tune_variation import TuneVariationProfile, vary_tune
+from src.audio.tune_variation import TuneVariationProfile, vary_tune
 
 
 @dataclass
@@ -52,6 +51,70 @@ class ScoreGenerationOptions:
     speaker_output_mode: Literal["inline", "external_file"] = "inline"
     speaker_file_path: str | None = None
     source_dir: str | None = None
+
+
+_DEFAULT_CHARACTERISTIC_TUNE = CharacteristicTune(
+    class_="MARY",
+    contour="level",
+    terminal="low",
+    range_="narrow",
+    timing="aligned",
+    anchor_points=[
+        TuneAnchorPoint(pos=0.0, upper_midi=64),
+        TuneAnchorPoint(pos=0.03199791883454735, upper_midi=64),
+        TuneAnchorPoint(pos=0.03225806451612903, upper_midi=62),
+        TuneAnchorPoint(pos=0.06425598335067638, upper_midi=62),
+        TuneAnchorPoint(pos=0.06451612903225806, upper_midi=60),
+        TuneAnchorPoint(pos=0.09651404786680541, upper_midi=60),
+        TuneAnchorPoint(pos=0.0967741935483871, upper_midi=62),
+        TuneAnchorPoint(pos=0.12877211238293443, upper_midi=62),
+        TuneAnchorPoint(pos=0.12903225806451613, upper_midi=64),
+        TuneAnchorPoint(pos=0.1610301768990635, upper_midi=64),
+        TuneAnchorPoint(pos=0.16129032258064516, upper_midi=64),
+        TuneAnchorPoint(pos=0.19328824141519252, upper_midi=64),
+        TuneAnchorPoint(pos=0.1935483870967742, upper_midi=64),
+        TuneAnchorPoint(pos=0.2578043704474506, upper_midi=64),
+        TuneAnchorPoint(pos=0.25806451612903225, upper_midi=62),
+        TuneAnchorPoint(pos=0.2900624349635796, upper_midi=62),
+        TuneAnchorPoint(pos=0.2903225806451613, upper_midi=62),
+        TuneAnchorPoint(pos=0.32232049947970864, upper_midi=62),
+        TuneAnchorPoint(pos=0.3225806451612903, upper_midi=62),
+        TuneAnchorPoint(pos=0.3868366285119667, upper_midi=62),
+        TuneAnchorPoint(pos=0.3870967741935484, upper_midi=64),
+        TuneAnchorPoint(pos=0.41909469302809577, upper_midi=64),
+        TuneAnchorPoint(pos=0.41935483870967744, upper_midi=67),
+        TuneAnchorPoint(pos=0.45135275754422477, upper_midi=67),
+        TuneAnchorPoint(pos=0.45161290322580644, upper_midi=67),
+        TuneAnchorPoint(pos=0.5158688865764829, upper_midi=67),
+        TuneAnchorPoint(pos=0.5161290322580645, upper_midi=64),
+        TuneAnchorPoint(pos=0.5481269510926119, upper_midi=64),
+        TuneAnchorPoint(pos=0.5483870967741935, upper_midi=62),
+        TuneAnchorPoint(pos=0.5803850156087409, upper_midi=62),
+        TuneAnchorPoint(pos=0.5806451612903226, upper_midi=60),
+        TuneAnchorPoint(pos=0.6126430801248699, upper_midi=60),
+        TuneAnchorPoint(pos=0.6129032258064516, upper_midi=62),
+        TuneAnchorPoint(pos=0.644901144640999, upper_midi=62),
+        TuneAnchorPoint(pos=0.6451612903225806, upper_midi=64),
+        TuneAnchorPoint(pos=0.677159209157128, upper_midi=64),
+        TuneAnchorPoint(pos=0.6774193548387096, upper_midi=64),
+        TuneAnchorPoint(pos=0.709417273673257, upper_midi=64),
+        TuneAnchorPoint(pos=0.7096774193548387, upper_midi=64),
+        TuneAnchorPoint(pos=0.741675338189386, upper_midi=64),
+        TuneAnchorPoint(pos=0.7419354838709677, upper_midi=64),
+        TuneAnchorPoint(pos=0.7739334027055151, upper_midi=64),
+        TuneAnchorPoint(pos=0.7741935483870968, upper_midi=62),
+        TuneAnchorPoint(pos=0.8061914672216441, upper_midi=62),
+        TuneAnchorPoint(pos=0.8064516129032258, upper_midi=62),
+        TuneAnchorPoint(pos=0.8384495317377731, upper_midi=62),
+        TuneAnchorPoint(pos=0.8387096774193549, upper_midi=64),
+        TuneAnchorPoint(pos=0.8707075962539021, upper_midi=64),
+        TuneAnchorPoint(pos=0.8709677419354839, upper_midi=62),
+        TuneAnchorPoint(pos=0.9029656607700313, upper_midi=62),
+        TuneAnchorPoint(pos=0.9032258064516129, upper_midi=60),
+        TuneAnchorPoint(pos=1.0, upper_midi=60),
+    ],
+    mood_cluster="[[.]]",
+)
 
 
 def _stable_seed(*parts: object) -> int:
@@ -114,10 +177,42 @@ def _shift_tune(tune: CharacteristicTune, midi_shift: int) -> CharacteristicTune
     )
 
 
+def _base_characteristic_tune() -> CharacteristicTune:
+    return CharacteristicTune(
+        class_=_DEFAULT_CHARACTERISTIC_TUNE.class_,
+        contour=_DEFAULT_CHARACTERISTIC_TUNE.contour,
+        terminal=_DEFAULT_CHARACTERISTIC_TUNE.terminal,
+        range_=_DEFAULT_CHARACTERISTIC_TUNE.range_,
+        timing=_DEFAULT_CHARACTERISTIC_TUNE.timing,
+        anchor_points=[
+            TuneAnchorPoint(pos=point.pos, upper_midi=point.upper_midi)
+            for point in _DEFAULT_CHARACTERISTIC_TUNE.anchor_points
+        ],
+        mood_cluster=_DEFAULT_CHARACTERISTIC_TUNE.mood_cluster,
+    )
+
+
+def _interpolate_tune_midi(tune: CharacteristicTune, rel_pos: float) -> int:
+    if not tune.anchor_points:
+        return 84
+    if rel_pos <= tune.anchor_points[0].pos:
+        return tune.anchor_points[0].upper_midi
+    if rel_pos >= tune.anchor_points[-1].pos:
+        return tune.anchor_points[-1].upper_midi
+
+    for left, right in zip(tune.anchor_points, tune.anchor_points[1:]):
+        if left.pos <= rel_pos <= right.pos:
+            span = max(right.pos - left.pos, 1e-6)
+            t = (rel_pos - left.pos) / span
+            midi = left.upper_midi + (right.upper_midi - left.upper_midi) * t
+            return int(round(midi))
+    return tune.anchor_points[-1].upper_midi
+
+
 def _default_characteristic_tune(
     speaker_id: str, channel: int, base_register_midi: int
 ) -> CharacteristicTune:
-    base = base_melody_tune()
+    base = _base_characteristic_tune()
     center = sum(point.upper_midi for point in base.anchor_points) / len(base.anchor_points)
     target_center = base_register_midi + 12
     shifted = _shift_tune(base, int(round(target_center - center)))
@@ -500,7 +595,7 @@ def generate_score_from_parsed_dialogue(
             for syllable in word.syllables:
                 midpoint = cursor + (syllable_duration_ticks / 2)
                 rel_pos = midpoint / max(duration_ticks, 1)
-                upper_midi = interpolate_tune_midi(realized_tune, rel_pos)
+                upper_midi = _interpolate_tune_midi(realized_tune, rel_pos)
                 upper_degree = upper_midi - base_register
                 interval = interval_stream[syllable_index]
                 previous_interval = interval_stream[syllable_index - 1] if syllable_index > 0 else None
