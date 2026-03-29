@@ -1,11 +1,11 @@
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import mido
 
-from src.audio_renderer import _contour_end_interval, write_score_to_midi
+from src.audio.renderer import _contour_end_interval, write_score_to_midi
 from src.score_generator import generate_score_from_dialogue_text
 
 

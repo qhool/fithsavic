@@ -11,14 +11,14 @@ from typing import Any, Dict, List
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.audio_renderer import (
+from src.audio.renderer import (
     AudioRenderOptions,
     render_midi_to_wav,
     render_wav_to_mp3,
     write_score_to_midi,
     write_score_tracks_to_wav,
 )
-from src.audacity_labels import write_audacity_labels
+from src.audio.audacity_labels import write_audacity_labels
 from src.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
 from src.schemas.score import FitherScoreV2Data
 from src.score_generator import generate_score_from_parsed_dialogue

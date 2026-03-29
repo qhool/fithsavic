@@ -6,15 +6,15 @@ import wave
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.acoustic_simulator import build_stub_simulator, render_vocal_motor_to_wav
+from src.audio.acoustic_simulator import build_stub_simulator, render_vocal_motor_to_wav
+from src.audio.vocal_motor_compiler import STUB_SIGNAL_PERIODS
 from src.schemas.vocal_motor import VocalMotorControlData
 from src.speech_models import VocalMotor
-from src.vocal_motor_compiler import STUB_SIGNAL_PERIODS
 
 
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def _load_fixture(name: str) -> dict:

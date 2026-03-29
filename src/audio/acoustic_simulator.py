@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.speech_models import VocalMotor
-from src.vocal_motor_compiler import GeneratedStubControlSource, write_stub_control_cpp
+from src.audio.vocal_motor_compiler import GeneratedStubControlSource, write_stub_control_cpp
 
 
-C_SOURCES_DIR = Path(__file__).resolve().parents[1] / "c_sources"
+C_SOURCES_DIR = Path(__file__).resolve().parents[2] / "c_sources"
 
 
 @dataclass(frozen=True)
