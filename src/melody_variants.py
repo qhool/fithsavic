@@ -39,7 +39,6 @@ BASE_DURATIONS: list[int] = [
 ]
 
 PHRASE_SPANS = [(0, 7), (7, 13), (13, 21), (21, 26)]
-WIDTH_INTERVALS = {0: 0, 1: 3, 2: 5, 3: 7, 4: 12}
 
 
 @dataclass(frozen=True)
@@ -226,7 +225,6 @@ def _variant_to_chunk(
     sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
     cursor = 0
     upper_notes: list[NoteEvent] = []
-    lower_notes: list[NoteEvent] = []
     clacks: list[ClackEvent] = []
 
     for index, beats in enumerate(BASE_DURATIONS):
@@ -236,8 +234,6 @@ def _variant_to_chunk(
         upper_midi = interpolate_tune_midi(tune, rel_pos)
         upper_midi = scale_notes[_nearest_scale_index(upper_midi, scale_notes)]
         upper_degree = upper_midi - options.base_register_midi
-        interval = WIDTH_INTERVALS[0]
-        lower_degree = upper_degree - interval
         start_seconds = cursor * sec_per_tick
         duration_seconds = duration_ticks * sec_per_tick
 
@@ -246,13 +242,6 @@ def _variant_to_chunk(
                 start=start_seconds,
                 duration=duration_seconds,
                 pitch=RelativePitchRef(degree=upper_degree),
-            )
-        )
-        lower_notes.append(
-            NoteEvent(
-                start=start_seconds,
-                duration=duration_seconds,
-                pitch=RelativePitchRef(degree=lower_degree),
             )
         )
         clacks.append(ClackEvent(start=start_seconds, clack_type=ClackType.SOFT))
@@ -271,7 +260,7 @@ def _variant_to_chunk(
         subtitles=[],
         provenance=None,
         upper_notes=upper_notes,
-        lower_notes=lower_notes,
+        lower_notes=[],
         clacks=clacks,
         expression=[],
     )

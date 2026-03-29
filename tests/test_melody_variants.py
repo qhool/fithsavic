@@ -49,6 +49,7 @@ def test_build_melody_variant_score_creates_expected_chunks():
     assert len(score.chunks) == 3
     assert all(chunk.speaker == "S1" for chunk in score.chunks)
     assert len(score.chunks[0].upper_notes) == len(BASE_DURATIONS)
+    assert all(not chunk.lower_notes for chunk in score.chunks)
     assert score.chunks[1].start > score.chunks[0].start
     assert score.chunks[2].start > score.chunks[1].start
     assert score.speakers["S1"].characteristic_tune is not None
