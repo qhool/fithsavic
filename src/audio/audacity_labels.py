@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 
-from src.speech_models import ExplicitSubtitleGroup, Score
+from src.core.speech_models import ExplicitSubtitleGroup, Score
 
 
 def _line(start_s: float, end_s: float, label: str) -> str:

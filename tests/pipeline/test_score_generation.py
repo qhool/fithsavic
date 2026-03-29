@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.romanization import parse_dialogue
+from src.core.romanization import parse_dialogue
 from src.pipeline.score_generation import (
     ScoreGenerationOptions,
     generate_score_from_dialogue_text,

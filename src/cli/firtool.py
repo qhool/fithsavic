@@ -19,11 +19,11 @@ from src.audio.renderer import (
     write_score_tracks_to_wav,
 )
 from src.audio.audacity_labels import write_audacity_labels
-from src.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
+from src.core.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
+from src.core.speech_models import SpeakerFileRef, load_score_file
 from src.pipeline.score_generation import generate_score_from_parsed_dialogue
 from src.pipeline.score_to_vocal_motor import translate_score_to_vocal_motor
 from src.schemas.score import FitherScoreV2Data
-from src.speech_models import SpeakerFileRef, load_score_file
 from src.writing.dsl import parse_dsl
 from src.writing.glyph_projection import dialogue_ast_to_clusters, romanization_ast_to_clusters
 from src.writing.layout import layout_clusters_columns, layout_glyphs

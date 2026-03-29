@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import random
 from typing import Sequence
 
-from src.speech_models import (
+from src.core.speech_models import (
     CharacteristicTune,
     ChunkMetadata,
     ClackEvent,

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.writing.dsl import build_cluster
-from src.romanization import (
+from src.core.romanization import (
     Dialogue,
     RomanizedText,
     Syllable,
@@ -11,6 +10,7 @@ from src.romanization import (
     parse_dialogue,
     parse_romanization,
 )
+from src.writing.dsl import build_cluster
 
 
 _CURVATURE_BY_CONTOUR = {

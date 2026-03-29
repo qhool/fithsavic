@@ -4,13 +4,13 @@ import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.core.speech_models import Score, Signal, WidthClass, width_class_ratio, width_class_semitones
 from src.schemas.score import FitherScoreV2Data
-from src.speech_models import Score, Signal, WidthClass, width_class_ratio, width_class_semitones
 
 
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def _load_fixture(name: str) -> dict:

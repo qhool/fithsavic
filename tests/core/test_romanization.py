@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 try:
     import yaml as _yaml  # noqa: F401
@@ -11,7 +11,7 @@ try:
 except ModuleNotFoundError:
     HAS_YAML = False
 
-from src.romanization import (
+from src.core.romanization import (
     Dialogue,
     RomanizedText,
     parse_dialogue,

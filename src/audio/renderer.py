@@ -11,7 +11,7 @@ from typing import Dict, List, Tuple
 
 import mido
 
-from src.speech_models import EqualScale, NoteEvent, RatioScale, Score, Speaker, SpeakerFileRef
+from src.core.speech_models import EqualScale, NoteEvent, RatioScale, Score, Speaker, SpeakerFileRef
 
 MIDI_TICKS_PER_SECOND = 1000
 

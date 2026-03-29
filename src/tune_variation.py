@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from src.speech_models import CharacteristicTune, TuneAnchorPoint
+from src.core.speech_models import CharacteristicTune, TuneAnchorPoint
 
 
 @dataclass(frozen=True)

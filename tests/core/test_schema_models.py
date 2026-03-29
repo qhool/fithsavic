@@ -6,15 +6,15 @@ import sys
 import pytest
 from pydantic import ValidationError
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.core.speech_models import cluster_specs_from_data, load_score_file, load_vocal_motor_file
 from src.schemas.score import FitherScoreV2Data
 from src.schemas.vocal_motor import VocalMotorControlData
 from src.schemas.writing import ClusterSpecDocumentData
-from src.speech_models import cluster_specs_from_data, load_score_file, load_vocal_motor_file
 
 
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def _load_fixture(name: str) -> dict:

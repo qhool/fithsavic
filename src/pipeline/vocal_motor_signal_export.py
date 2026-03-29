@@ -10,8 +10,8 @@ import wave
 
 import sympy as sp
 
+from src.core.speech_models import Signal, VocalMotor
 from src.schemas.common import TIME_SYMBOL
-from src.speech_models import Signal, VocalMotor
 
 
 SIGNAL_CHANNEL_NAMES = (

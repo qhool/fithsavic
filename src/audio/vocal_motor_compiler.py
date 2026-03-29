@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.speech_models import Signal, VocalMotor
+from src.core.speech_models import Signal, VocalMotor
 
 
 CHANNEL_NAMES = (

@@ -6,7 +6,7 @@ from functools import lru_cache
 import sympy as sp
 from sympy.parsing.sympy_parser import parse_expr
 
-from src.speech_models import (
+from src.core.speech_models import (
     Channels,
     ChunkProvenance,
     ClackProfile,

@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.speech_models import VocalMotor
+from src.core.speech_models import VocalMotor
 from src.audio.vocal_motor_compiler import GeneratedStubControlSource, write_stub_control_cpp
 
 

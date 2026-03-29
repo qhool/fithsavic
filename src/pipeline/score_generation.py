@@ -5,9 +5,8 @@ import hashlib
 from pathlib import Path
 from typing import Any, Dict, Literal
 
-from src.melody_variants import base_melody_tune, interpolate_tune_midi
-from src.romanization import Dialogue, DialogueLine, MoodCluster, Word, parse_dialogue
-from src.speech_models import (
+from src.core.romanization import Dialogue, DialogueLine, MoodCluster, Word, parse_dialogue
+from src.core.speech_models import (
     CharacteristicTune,
     ChunkMetadata,
     ClackEvent,
@@ -33,6 +32,7 @@ from src.speech_models import (
     load_speaker_definitions_file,
     width_class_semitones,
 )
+from src.melody_variants import base_melody_tune, interpolate_tune_midi
 from src.tune_variation import TuneVariationProfile, vary_tune
 
 

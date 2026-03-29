@@ -1,7 +1,7 @@
 import json
 from typing import Any, Dict, List
 
-from src.speech_models import cluster_specs_from_data
+from src.core.speech_models import cluster_specs_from_data
 
 
 def build_cluster(cluster_id: str, radials: List[Dict[str, Any]]) -> Dict[str, Any]:

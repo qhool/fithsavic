@@ -8,13 +8,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.core.speech_models import VocalMotor
 from src.pipeline.vocal_motor_signal_export import (
     DEFAULT_SIGNAL_SAMPLE_RATE,
     export_vocal_motor_to_speaker_flac,
     sample_speaker_signals,
 )
 from src.schemas.vocal_motor import VocalMotorControlData
-from src.speech_models import VocalMotor
 
 
 FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"

@@ -3,8 +3,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.core.romanization import parse_dialogue, parse_romanization
 from src.writing.layout import layout_glyphs
-from src.romanization import parse_dialogue, parse_romanization
 from src.writing.glyph_projection import (
     dialogue_ast_to_clusters,
     parse_dialogue_to_clusters,
