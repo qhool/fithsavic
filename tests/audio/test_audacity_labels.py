@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.audio.audacity_labels import labels_from_score
-from src.score_generator import generate_score_from_dialogue_text
+from src.pipeline.score_generation import generate_score_from_dialogue_text
 
 
 def test_labels_from_score_includes_utterance_and_word_rows():

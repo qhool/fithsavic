@@ -5,15 +5,15 @@ import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.pipeline.score_to_vocal_motor import MatrixSignalTransform, TransformState, translate_score_to_vocal_motor
 from src.schemas.score import FitherScoreV2Data
 from src.schemas.vocal_motor import VocalMotorControlData
-from src.score_to_vocal_motor import MatrixSignalTransform, TransformState, translate_score_to_vocal_motor
 from src.speech_models import ExpressionChannel, Score
 
 
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 def _load_fixture(name: str) -> dict:

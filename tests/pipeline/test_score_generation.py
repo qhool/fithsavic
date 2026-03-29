@@ -4,15 +4,15 @@ import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.romanization import parse_dialogue
-from src.schemas.score import FitherScoreV2Data
-from src.score_generator import (
+from src.pipeline.score_generation import (
     ScoreGenerationOptions,
     generate_score_from_dialogue_text,
     generate_score_from_parsed_dialogue,
 )
+from src.schemas.score import FitherScoreV2Data
 
 try:
     import yaml as _yaml  # noqa: F401
@@ -64,7 +64,7 @@ def test_generation_options_affect_timing():
 
 
 def test_sample_dialogue_parsing_and_score_generation_end_to_end():
-    sample_path = Path(__file__).resolve().parents[1] / "examples" / "sample_dialogue.fir"
+    sample_path = Path(__file__).resolve().parents[2] / "examples" / "sample_dialogue.fir"
     dialogue_text = sample_path.read_text(encoding="utf-8")
 
     parsed = parse_dialogue(dialogue_text)
