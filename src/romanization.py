@@ -50,15 +50,6 @@ class _SchemaBackedModel:
     def to_schema(self):
         raise NotImplementedError
 
-    def to_dict(self) -> dict[str, object]:
-        return self.to_schema().model_dump(mode="json", by_alias=True)
-
-    def __getitem__(self, key: str):
-        return self.to_dict()[key]
-
-    def get(self, key: str, default=None):
-        return self.to_dict().get(key, default)
-
 
 @dataclass(frozen=True)
 class Syllable(_SchemaBackedModel):

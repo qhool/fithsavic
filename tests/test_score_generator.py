@@ -70,9 +70,9 @@ def test_sample_dialogue_parsing_and_score_generation_end_to_end():
     parsed = parse_dialogue(dialogue_text)
     score = generate_score_from_parsed_dialogue(parsed)
 
-    assert len(parsed["lines"]) == 22
+    assert len(parsed.lines) == 22
     assert set(score.speakers.keys()) == {"S1", "S2"}
-    assert len(score.chunks) == len(parsed["lines"])
+    assert len(score.chunks) == len(parsed.lines)
     assert score.chunks[0].speaker == "S1"
     assert score.chunks[1].speaker == "S2"
 
@@ -233,5 +233,5 @@ def test_parse_dialogue_preserves_source_path_for_relative_speaker_imports(tmp_p
     parsed = parse_dialogue(dialogue_path.read_text(encoding="utf-8"), source_path=dialogue_path)
     score = generate_score_from_parsed_dialogue(parsed)
 
-    assert parsed["source_path"] == str(dialogue_path)
+    assert parsed.source_path == str(dialogue_path)
     assert score.speakers["S1"].name == "Relative Speaker"

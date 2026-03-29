@@ -80,7 +80,7 @@ def _score_from_fir(input_path: Path):
     metadata: Dict[str, Any] | None = None
     try:
         dialogue_ast = parse_dialogue(source, source_path=input_path)
-        metadata = dialogue_ast.get("metadata")
+        metadata = dialogue_ast.metadata
         score = generate_score_from_parsed_dialogue(dialogue_ast)
         clusters = dialogue_ast_to_clusters(dialogue_ast)
         return score, clusters, metadata

@@ -24,70 +24,72 @@ from src.romanization import (
 
 def test_parse_unicode_word_example():
     word = parse_romanized_word("k″<′>‴")
-    assert len(word["syllables"]) == 3
+    assert len(word.syllables) == 3
 
-    s1, s2, s3 = word["syllables"]
-    assert s1["onset"] == "hard"
-    assert s1["contour"] == "parallel"
-    assert s1["widthLevel"] == 2
+    s1, s2, s3 = word.syllables
+    assert s1.onset == "hard"
+    assert s1.contour == "parallel"
+    assert s1.width_level == 2
 
-    assert s2["onset"] == "none"
-    assert s2["contour"] == "converging"
-    assert s2["widthLevel"] == 1
+    assert s2.onset == "none"
+    assert s2.contour == "converging"
+    assert s2.width_level == 1
 
-    assert s3["onset"] == "none"
-    assert s3["contour"] == "diverging"
-    assert s3["widthLevel"] == 3
+    assert s3.onset == "none"
+    assert s3.contour == "diverging"
+    assert s3.width_level == 3
 
 
 def test_parse_ascii_word_example():
     word = parse_romanized_word("k''<'>'''")
-    assert [s["raw"] for s in word["syllables"]] == ["k''", "<'", ">'''"]
-    assert [s["widthLevel"] for s in word["syllables"]] == [2, 1, 3]
+    assert [s.raw for s in word.syllables] == ["k''", "<'", ">'''"]
+    assert [s.width_level for s in word.syllables] == [2, 1, 3]
 
 
 def test_parse_numeric_word_example():
     word = parse_romanized_word("k2<1>3")
-    assert [s["widthLevel"] for s in word["syllables"]] == [2, 1, 3]
+    assert [s.width_level for s in word.syllables] == [2, 1, 3]
 
 
 def test_parse_placeholder_syllable():
     word = parse_romanized_word("=")
-    assert len(word["syllables"]) == 1
-    assert word["syllables"][0]["explicitParallel"] is True
-    assert word["syllables"][0]["widthLevel"] == 0
+    assert len(word.syllables) == 1
+    assert word.syllables[0].explicit_parallel is True
+    assert word.syllables[0].width_level == 0
 
 
 def test_parse_sentence_with_unicode_mood_cluster():
     ast = parse_romanization("k″<′>‴ q⁗ = ⟦?+;⟧")
-    assert len(ast["words"]) == 3
-    assert ast["mood"]["act"] == "?"
-    assert ast["mood"]["bias"] == "+"
-    assert ast["mood"]["discourse"] == ";"
-    assert ast["mood"]["bracketStyle"] == "unicode"
+    assert len(ast.words) == 3
+    assert ast.mood is not None
+    assert ast.mood.act == "?"
+    assert ast.mood.bias == "+"
+    assert ast.mood.discourse == ";"
+    assert ast.mood.bracket_style == "unicode"
 
 
 def test_parse_sentence_with_ascii_mood_cluster():
     ast = parse_romanization("k2<1>3 q4 = [[?-:]]")
-    assert len(ast["words"]) == 3
-    assert ast["mood"]["act"] == "?"
-    assert ast["mood"]["bias"] == "-"
-    assert ast["mood"]["discourse"] == ":"
-    assert ast["mood"]["bracketStyle"] == "ascii"
+    assert len(ast.words) == 3
+    assert ast.mood is not None
+    assert ast.mood.act == "?"
+    assert ast.mood.bias == "-"
+    assert ast.mood.discourse == ":"
+    assert ast.mood.bracket_style == "ascii"
 
 
 def test_parse_mood_cluster_evaluative_ascii():
     mood = parse_mood_cluster("!!+^*", bracket_style="ascii")
-    assert mood["act"] == "evaluative"
-    assert mood["bias"] == "+"
-    assert mood["force"] == "^"
-    assert mood["discourse"] == "*"
+    assert mood.act == "evaluative"
+    assert mood.bias == "+"
+    assert mood.force == "^"
+    assert mood.discourse == "*"
 
 
 def test_parse_mood_cluster_allows_multiple_knowledge_markers():
     mood = parse_mood_cluster('.">', bracket_style="ascii")
-    assert mood["act"] == "."
-    assert mood["knowledge"] == '">'
+    assert mood.act == "."
+    assert mood.knowledge == '">'
 
 
 def test_romanization_model_roundtrips_text():
@@ -107,21 +109,23 @@ def test_reject_bad_symbol():
 
 def test_parse_dialogue_line_with_speaker():
     parsed = parse_dialogue_line("S1: q<′ k″ = ⟦.>⟧")
-    assert parsed["type"] == "dialogueLine"
-    assert parsed["speaker"] == "S1"
-    assert parsed["direction"] is None
-    assert len(parsed["utterance"]["words"]) == 3
-    assert parsed["utterance"]["mood"]["raw"] == ".>"
+    assert parsed.to_schema().type == "dialogueLine"
+    assert parsed.speaker == "S1"
+    assert parsed.direction is None
+    assert len(parsed.utterance.words) == 3
+    assert parsed.utterance.mood is not None
+    assert parsed.utterance.mood.raw == ".>"
 
 
 def test_parse_dialogue_multiline():
     text = "S1: q<′ k″ = ⟦.>⟧\nS2: < k<′ ⟦?0⟧"
     parsed = parse_dialogue(text)
-    assert parsed["type"] == "dialogue"
-    assert len(parsed["lines"]) == 2
-    assert parsed["lines"][0]["speaker"] == "S1"
-    assert parsed["lines"][1]["speaker"] == "S2"
-    assert parsed["lines"][1]["utterance"]["mood"]["raw"] == "?0"
+    assert parsed.to_schema().type == "dialogue"
+    assert len(parsed.lines) == 2
+    assert parsed.lines[0].speaker == "S1"
+    assert parsed.lines[1].speaker == "S2"
+    assert parsed.lines[1].utterance.mood is not None
+    assert parsed.lines[1].utterance.mood.raw == "?0"
 
 
 def test_dialogue_model_roundtrips_text_and_source_path():
@@ -148,27 +152,30 @@ def test_parse_dialogue_line_rejects_missing_colon():
 
 def test_parse_dialogue_line_with_direction_parenthetical():
     parsed = parse_dialogue_line("S1 (slowly): q<′ k″ = ⟦.>⟧")
-    assert parsed["speaker"] == "S1"
-    assert parsed["direction"] == "slowly"
-    assert parsed["utterance"]["mood"]["raw"] == ".>"
+    assert parsed.speaker == "S1"
+    assert parsed.direction == "slowly"
+    assert parsed.utterance.mood is not None
+    assert parsed.utterance.mood.raw == ".>"
 
 
 def test_parse_dialogue_ignores_full_line_comments():
     text = "# heading\n// note\nS1: k\nS2: q<′"
     parsed = parse_dialogue(text)
-    assert len(parsed["lines"]) == 2
-    assert parsed["lines"][0]["speaker"] == "S1"
-    assert parsed["lines"][1]["speaker"] == "S2"
+    assert len(parsed.lines) == 2
+    assert parsed.lines[0].speaker == "S1"
+    assert parsed.lines[1].speaker == "S2"
 
 
 def test_parse_dialogue_strips_trailing_comments():
     line = parse_dialogue_line("S1: q<′ k″ = ⟦.>⟧ # trailing")
-    assert line["speaker"] == "S1"
-    assert line["utterance"]["mood"]["raw"] == ".>"
+    assert line.speaker == "S1"
+    assert line.utterance.mood is not None
+    assert line.utterance.mood.raw == ".>"
 
     line2 = parse_dialogue_line("S2: < k<′ ⟦?0⟧ // trailing")
-    assert line2["speaker"] == "S2"
-    assert line2["utterance"]["mood"]["raw"] == "?0"
+    assert line2.speaker == "S2"
+    assert line2.utterance.mood is not None
+    assert line2.utterance.mood.raw == "?0"
 
 
 @pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
@@ -184,10 +191,11 @@ S1: k
 S2: q
 """
     parsed = parse_dialogue(text)
-    assert parsed["metadata"]["title"] == "Sample"
-    assert parsed["metadata"]["version"] == 1
-    assert parsed["metadata"]["speakers"]["S1"] == "Adult"
-    assert len(parsed["lines"]) == 2
+    assert parsed.metadata is not None
+    assert parsed.metadata["title"] == "Sample"
+    assert parsed.metadata["version"] == 1
+    assert parsed.metadata["speakers"]["S1"] == "Adult"
+    assert len(parsed.lines) == 2
 
 
 @pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
