@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import json
 from pathlib import Path
 from typing import Any, Dict, Literal
 
@@ -31,6 +30,7 @@ from src.speech_models import (
     TuneAnchorPoint,
     WidthClass,
     WhistleTimbre,
+    load_speaker_definitions_file,
     width_class_semitones,
 )
 from src.tune_variation import TuneVariationProfile, vary_tune
@@ -51,6 +51,7 @@ class ScoreGenerationOptions:
     default_base_register_midi: int = 79
     speaker_output_mode: Literal["inline", "external_file"] = "inline"
     speaker_file_path: str | None = None
+    source_dir: str | None = None
 
 
 def _stable_seed(*parts: object) -> int:
@@ -76,23 +77,26 @@ def _metadata_speaker_overrides(dialogue: Dict[str, Any]) -> dict[str, Any]:
     return speakers if isinstance(speakers, dict) else {}
 
 
-def _load_speaker_override_file(speaker_id: str, path: str) -> dict[str, Any]:
-    speaker_path = Path(path)
-    payload = json.loads(speaker_path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError(f"speaker definition file '{path}' must contain a JSON object")
+def _load_speaker_override_file(
+    speaker_id: str,
+    path: str,
+    *,
+    source_dir: str | None = None,
+) -> dict[str, Any]:
+    loaded = load_speaker_definitions_file(path, base_dir=source_dir)
+    if speaker_id in loaded:
+        speaker = loaded[speaker_id]
+        payload = speaker.model_dump(mode="json", by_alias=True)
+        payload["id"] = speaker_id
+        return payload
 
-    if "id" in payload:
-        loaded = dict(payload)
-    elif speaker_id in payload and isinstance(payload[speaker_id], dict):
-        loaded = dict(payload[speaker_id])
-    else:
-        raise ValueError(
-            f"speaker definition file '{path}' must contain speaker '{speaker_id}'"
-        )
+    if len(loaded) == 1:
+        speaker = next(iter(loaded.values()))
+        payload = speaker.model_dump(mode="json", by_alias=True)
+        payload["id"] = speaker_id
+        return payload
 
-    loaded.setdefault("id", speaker_id)
-    return loaded
+    raise ValueError(f"speaker definition file '{path}' must contain speaker '{speaker_id}'")
 
 
 def _shift_tune(tune: CharacteristicTune, midi_shift: int) -> CharacteristicTune:
@@ -136,6 +140,7 @@ def _speaker_from_override(
     channel: int,
     instrument: str,
     base_register: int,
+    source_dir: str | None = None,
 ) -> Speaker:
     if isinstance(override, str):
         return Speaker.create(
@@ -151,7 +156,11 @@ def _speaker_from_override(
             path = override.get("path")
             if not isinstance(path, str) or not path.strip():
                 raise ValueError(f"speaker override for '{speaker_id}' must provide a non-empty path")
-            payload = _load_speaker_override_file(speaker_id, path)
+            payload = _load_speaker_override_file(
+                speaker_id,
+                path,
+                source_dir=source_dir,
+            )
             payload.update({key: value for key, value in override.items() if key != "path"})
         else:
             payload = dict(override)
@@ -193,6 +202,7 @@ def _build_speakers(dialogue: Dict[str, Any], options: ScoreGenerationOptions) -
             channel=channel,
             instrument=instrument,
             base_register=base_register,
+            source_dir=options.source_dir,
         )
         if speaker.characteristic_tune is None:
             speaker.characteristic_tune = _default_characteristic_tune(
@@ -438,6 +448,13 @@ def generate_score_from_parsed_dialogue(
     dialogue: Dict[str, Any], options: ScoreGenerationOptions | None = None
 ) -> Score:
     options = options or ScoreGenerationOptions()
+    if options.source_dir is None and isinstance(dialogue.get("source_path"), str):
+        options = ScoreGenerationOptions(
+            **{
+                **options.__dict__,
+                "source_dir": str(Path(dialogue["source_path"]).resolve().parent),
+            }
+        )
     speakers = _build_speakers(dialogue, options)
     sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
 

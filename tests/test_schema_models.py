@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.schemas.score import FitherScoreV2Data
 from src.schemas.vocal_motor import VocalMotorControlData
 from src.schemas.writing import ClusterSpecDocumentData
-from src.speech_models import cluster_specs_from_data
+from src.speech_models import cluster_specs_from_data, load_score_file, load_vocal_motor_file
 
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -215,3 +215,57 @@ def test_writing_schema_rejects_radial_without_indicator_or_length_class():
 
     with pytest.raises(ValidationError):
         ClusterSpecDocumentData.model_validate(payload)
+
+
+def test_load_score_file_resolves_external_speaker_reference(tmp_path: Path):
+    speakers_path = tmp_path / "shared_speakers.json"
+    speakers_path.write_text(
+        json.dumps(
+            {
+                "S1": {
+                    "id": "S1",
+                    "name": "Resolved Speaker",
+                    "channel": 1,
+                    "base_register_midi": 64,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload = copy.deepcopy(_load_fixture("fither_score_v2_example.json"))
+    payload["speakers"] = {"type": "external_file", "path": speakers_path.name}
+    score_path = tmp_path / "example.score.json"
+    score_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    score = load_score_file(score_path)
+
+    assert isinstance(score.speakers, dict)
+    assert score.speakers["S1"].name == "Resolved Speaker"
+
+
+def test_load_vocal_motor_file_resolves_external_speaker_reference(tmp_path: Path):
+    speakers_path = tmp_path / "shared_speakers.json"
+    speakers_path.write_text(
+        json.dumps(
+            {
+                "S1": {
+                    "id": "S1",
+                    "name": "Resolved Speaker",
+                    "channel": 1,
+                    "base_register_midi": 64,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload = copy.deepcopy(_load_fixture("vocal_motor_control_example.json"))
+    payload["speakers"] = {"type": "external_file", "path": speakers_path.name}
+    control_path = tmp_path / "example.vocal_motor.json"
+    control_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    control = load_vocal_motor_file(control_path)
+
+    assert isinstance(control.speakers, dict)
+    assert control.speakers["S1"].name == "Resolved Speaker"

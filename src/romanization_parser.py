@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -281,7 +282,7 @@ def parse_dialogue_line(line: str) -> Dict[str, Any]:
     }
 
 
-def parse_dialogue(text: str) -> Dict[str, Any]:
+def parse_dialogue(text: str, *, source_path: str | Path | None = None) -> Dict[str, Any]:
     metadata, body = _extract_yaml_front_matter(text)
     lines = []
     for raw_line in _normalize_input(body).splitlines():
@@ -289,4 +290,9 @@ def parse_dialogue(text: str) -> Dict[str, Any]:
         if cleaned:
             lines.append(cleaned)
     parsed = [parse_dialogue_line(line) for line in lines]
-    return {"type": "dialogue", "metadata": metadata, "lines": parsed}
+    return {
+        "type": "dialogue",
+        "metadata": metadata,
+        "lines": parsed,
+        "source_path": str(Path(source_path)) if source_path is not None else None,
+    }

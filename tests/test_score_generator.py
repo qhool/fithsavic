@@ -200,3 +200,38 @@ S2: q
     assert score.speakers["S2"].name == "Child"
     assert score.speakers["S1"].characteristic_tune.anchor_points[-1].upper_midi == 74
     assert score.speakers["S2"].characteristic_tune.anchor_points[1].upper_midi == 83
+
+
+def test_parse_dialogue_preserves_source_path_for_relative_speaker_imports(tmp_path):
+    speakers_dir = tmp_path / "speakers"
+    speakers_dir.mkdir()
+    speaker_path = speakers_dir / "s1.json"
+    speaker_path.write_text(
+        json.dumps(
+            {
+                "id": "S1",
+                "name": "Relative Speaker",
+                "instrument": "oboe",
+                "base_register_midi": 60,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    dialogue_path = tmp_path / "nested" / "dialogue.fir"
+    dialogue_path.parent.mkdir()
+    dialogue_path.write_text(
+        "---\n"
+        "speakers:\n"
+        "  S1:\n"
+        "    path: ../speakers/s1.json\n"
+        "---\n"
+        "S1: k\n",
+        encoding="utf-8",
+    )
+
+    parsed = parse_dialogue(dialogue_path.read_text(encoding="utf-8"), source_path=dialogue_path)
+    score = generate_score_from_parsed_dialogue(parsed)
+
+    assert parsed["source_path"] == str(dialogue_path)
+    assert score.speakers["S1"].name == "Relative Speaker"

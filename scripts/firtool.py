@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import os
 from pathlib import Path
 import sys
 from typing import Any, Dict, List
@@ -22,7 +23,10 @@ from src.dsl_parser import parse_dsl
 from src.layout_engine import layout_clusters_columns, layout_glyphs
 from src.romanization_parser import parse_dialogue, parse_romanization
 from src.romanization_to_glyph import dialogue_ast_to_clusters, romanization_ast_to_clusters
+from src.schemas.score import FitherScoreV2Data
 from src.score_generator import generate_score_from_parsed_dialogue
+from src.score_to_vocal_motor import translate_score_to_vocal_motor
+from src.speech_models import SpeakerFileRef, load_score_file
 from src.svg_renderer import render_svg
 
 
@@ -71,16 +75,15 @@ def _layout_from_metadata(
     return layout_glyphs(clusters)
 
 
-def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOptions) -> None:
+def _score_from_fir(input_path: Path):
     source = input_path.read_text(encoding="utf-8")
-    stem = input_path.stem
-
     metadata: Dict[str, Any] | None = None
     try:
-        dialogue_ast = parse_dialogue(source)
+        dialogue_ast = parse_dialogue(source, source_path=input_path)
         metadata = dialogue_ast.get("metadata")
         score = generate_score_from_parsed_dialogue(dialogue_ast)
         clusters = dialogue_ast_to_clusters(dialogue_ast)
+        return score, clusters, metadata
     except ValueError as exc:
         if source.lstrip().startswith("---"):
             raise ValueError(f"{input_path}: {exc}") from exc
@@ -97,20 +100,132 @@ def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOpti
                     "utterance": roman_ast,
                 }
             ],
+            "source_path": str(input_path),
         }
         score = generate_score_from_parsed_dialogue(dialogue_ast)
         clusters = romanization_ast_to_clusters(roman_ast)
+        return score, clusters, metadata
 
+
+def _relative_ref_to_same_file(
+    ref_path: str,
+    *,
+    source_base_dir: Path,
+    out_dir: Path,
+) -> str:
+    target_path = Path(ref_path)
+    if not target_path.is_absolute():
+        target_path = (source_base_dir / target_path).resolve()
+    return os.path.relpath(target_path, start=out_dir.resolve())
+
+
+def _dialogue_speaker_ref_path(
+    metadata: Dict[str, Any] | None,
+    *,
+    source_base_dir: Path,
+    out_dir: Path,
+) -> str | None:
+    if not isinstance(metadata, dict):
+        return None
+    speakers = metadata.get("speakers")
+    if not isinstance(speakers, dict):
+        return None
+
+    if speakers.get("type") == "external_file" and isinstance(speakers.get("path"), str):
+        return _relative_ref_to_same_file(
+            speakers["path"],
+            source_base_dir=source_base_dir,
+            out_dir=out_dir,
+        )
+
+    resolved_targets: set[str] = set()
+    for value in speakers.values():
+        if not isinstance(value, dict) or not isinstance(value.get("path"), str):
+            return None
+        target_path = Path(value["path"])
+        if not target_path.is_absolute():
+            target_path = (source_base_dir / target_path).resolve()
+        resolved_targets.add(str(target_path))
+
+    if len(resolved_targets) != 1:
+        return None
+    return os.path.relpath(next(iter(resolved_targets)), start=out_dir.resolve())
+
+
+def _schema_speaker_ref_path(
+    speaker_defs: object,
+    *,
+    source_base_dir: Path,
+    out_dir: Path,
+) -> str | None:
+    if isinstance(speaker_defs, SpeakerFileRef):
+        return _relative_ref_to_same_file(
+            speaker_defs.path,
+            source_base_dir=source_base_dir,
+            out_dir=out_dir,
+        )
+    return None
+
+
+def _write_score_json(
+    score,
+    out_dir: Path,
+    stem: str,
+    *,
+    embed_speakers: bool,
+    speaker_ref_path: str | None = None,
+) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
+    score_schema = score.to_schema()
+    if not embed_speakers and speaker_ref_path is not None and isinstance(score_schema.speakers, dict):
+        score_schema.speakers = SpeakerFileRef(path=speaker_ref_path)
+
     score_path = out_dir / f"{stem}.score.json"
+    score_path.write_text(score_schema.to_json(indent=2), encoding="utf-8")
+    print(f"Wrote {score_path}")
+    return score_path
+
+
+def _write_vocal_motor_json(
+    vocal_motor,
+    out_dir: Path,
+    stem: str,
+    *,
+    embed_speakers: bool,
+    speaker_ref_path: str | None = None,
+) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    control_schema = vocal_motor.to_schema()
+    if not embed_speakers and speaker_ref_path is not None and isinstance(control_schema.speakers, dict):
+        control_schema.speakers = SpeakerFileRef(path=speaker_ref_path)
+
+    output_path = out_dir / f"{stem}.vocal_motor.json"
+    output_path.write_text(control_schema.model_dump_json(indent=2), encoding="utf-8")
+    print(f"Wrote {output_path}")
+    return output_path
+
+
+def _write_score_svg(
+    clusters: List[Dict[str, Any]],
+    metadata: Dict[str, Any] | None,
+    out_dir: Path,
+    stem: str,
+) -> Path:
+    svg = render_svg(_layout_from_metadata(metadata, clusters))
+    svg_path = out_dir / f"{stem}.svg"
+    svg_path.write_text(svg, encoding="utf-8")
+    print(f"Wrote {svg_path}")
+    return svg_path
+
+
+def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOptions) -> None:
+    score, clusters, metadata = _score_from_fir(input_path)
+    stem = input_path.stem
+    out_dir.mkdir(parents=True, exist_ok=True)
     midi_path = out_dir / f"{stem}.mid"
     wav_path = out_dir / f"{stem}.wav"
     mp3_path = out_dir / f"{stem}.mp3"
     labels_path = out_dir / f"{stem}.labels.txt"
-    svg_path = out_dir / f"{stem}.svg"
-
-    score_path.write_text(score.to_json(indent=2), encoding="utf-8")
-    print(f"Wrote {score_path}")
 
     write_score_to_midi(score, midi_path)
     print(f"Wrote {midi_path}")
@@ -140,10 +255,7 @@ def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOpti
                 speaker_id=speaker_id,
             )
     print(f"Wrote track labels in {track_labels_dir}")
-
-    svg = render_svg(_layout_from_metadata(metadata, clusters))
-    svg_path.write_text(svg, encoding="utf-8")
-    print(f"Wrote {svg_path}")
+    _write_score_svg(clusters, metadata, out_dir, stem)
 
 
 def _render_writing_one(input_path: Path, out_dir: Path, *, columns: int | None = None) -> None:
@@ -180,6 +292,43 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     render_parser.add_argument("--sample-rate", type=int, default=44100, help="WAV sample rate.")
     render_parser.add_argument("--mp3-quality", type=int, default=2, help="LAME VBR quality (lower is higher quality).")
+    render_parser.add_argument(
+        "--embed-speakers",
+        action="store_true",
+        help="Inline speaker metadata into the written score JSON even when the input used a speaker reference.",
+    )
+
+    score_parser = subparsers.add_parser(
+        "score",
+        help="Generate score JSON and writing SVG outputs from .fir inputs.",
+    )
+    score_parser.add_argument("inputs", nargs="+", help="Input .fir file(s).")
+    score_parser.add_argument(
+        "--out-dir",
+        default=str(ROOT / "generated"),
+        help="Directory where outputs are written.",
+    )
+    score_parser.add_argument(
+        "--embed-speakers",
+        action="store_true",
+        help="Inline speaker metadata into the written score JSON even when the input used a speaker reference.",
+    )
+
+    vocal_motor_parser = subparsers.add_parser(
+        "vocal-motor",
+        help="Generate vocal motor control JSON from .fir or .score.json inputs.",
+    )
+    vocal_motor_parser.add_argument("inputs", nargs="+", help="Input .fir or .score.json file(s).")
+    vocal_motor_parser.add_argument(
+        "--out-dir",
+        default=str(ROOT / "generated"),
+        help="Directory where outputs are written.",
+    )
+    vocal_motor_parser.add_argument(
+        "--embed-speakers",
+        action="store_true",
+        help="Inline speaker metadata into the written vocal motor JSON even when the input used a speaker reference.",
+    )
 
     writing_parser = subparsers.add_parser(
         "writing",
@@ -203,7 +352,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and not argv[0].startswith("-") and argv[0] not in {"render", "writing"}:
+    if argv and not argv[0].startswith("-") and argv[0] not in {"render", "score", "vocal-motor", "writing"}:
         argv = ["render", *argv]
 
     args = parser.parse_args(argv)
@@ -219,7 +368,70 @@ def main(argv: list[str] | None = None) -> int:
             mp3_quality=args.mp3_quality,
         )
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
+            score, _, metadata = _score_from_fir(input_path)
+            _write_score_json(
+                score,
+                out_dir,
+                input_path.stem,
+                embed_speakers=args.embed_speakers,
+                speaker_ref_path=_dialogue_speaker_ref_path(
+                    metadata,
+                    source_base_dir=input_path.parent,
+                    out_dir=out_dir,
+                ),
+            )
             _convert_one(input_path, out_dir, audio_options)
+        return 0
+
+    if args.command == "score":
+        out_dir = Path(args.out_dir)
+        for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
+            score, clusters, metadata = _score_from_fir(input_path)
+            _write_score_json(
+                score,
+                out_dir,
+                input_path.stem,
+                embed_speakers=args.embed_speakers,
+                speaker_ref_path=_dialogue_speaker_ref_path(
+                    metadata,
+                    source_base_dir=input_path.parent,
+                    out_dir=out_dir,
+                ),
+            )
+            _write_score_svg(clusters, metadata, out_dir, input_path.stem)
+        return 0
+
+    if args.command == "vocal-motor":
+        out_dir = Path(args.out_dir)
+        inputs = _resolve_inputs(args.inputs)
+        for input_path in inputs:
+            speaker_ref_path: str | None = None
+            if input_path.suffix.lower() == ".fir":
+                score, _, metadata = _score_from_fir(input_path)
+                speaker_ref_path = _dialogue_speaker_ref_path(
+                    metadata,
+                    source_base_dir=input_path.parent,
+                    out_dir=out_dir,
+                )
+            elif input_path.name.endswith(".score.json"):
+                raw_score = FitherScoreV2Data.model_validate_json(input_path.read_text(encoding="utf-8"))
+                score = load_score_file(input_path, resolve_speakers_ref=True)
+                speaker_ref_path = _schema_speaker_ref_path(
+                    raw_score.speakers,
+                    source_base_dir=input_path.parent,
+                    out_dir=out_dir,
+                )
+            else:
+                raise ValueError(f"Only .fir or .score.json inputs are supported: {input_path}")
+
+            control = translate_score_to_vocal_motor(score)
+            _write_vocal_motor_json(
+                control,
+                out_dir,
+                input_path.name.removesuffix(".score.json").removesuffix(input_path.suffix),
+                embed_speakers=args.embed_speakers,
+                speaker_ref_path=speaker_ref_path,
+            )
         return 0
 
     if args.command == "writing":

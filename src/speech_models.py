@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from enum import IntEnum
+from pathlib import Path
 from typing import Callable
 
 import sympy as sp
@@ -217,6 +219,54 @@ def cluster_specs_from_data(data: object) -> list[ClusterSpec]:
         return cluster_specs_from_schema(ClusterSpecDocumentData.model_validate(cluster_defs))
 
     raise ValueError("JSON DSL must be an object with 'clusters' or a list")
+
+
+def _resolve_import_path(path: str, *, base_dir: str | Path | None = None) -> Path:
+    resolved = Path(path)
+    if not resolved.is_absolute() and base_dir is not None:
+        resolved = Path(base_dir) / resolved
+    return resolved
+
+
+def load_speaker_definitions_file(
+    path: str | Path,
+    *,
+    base_dir: str | Path | None = None,
+) -> dict[str, SpeakerData]:
+    resolved_path = _resolve_import_path(str(path), base_dir=base_dir)
+    payload = json.loads(resolved_path.read_text(encoding="utf-8"))
+
+    if not isinstance(payload, dict):
+        raise ValueError(f"speaker definitions file '{resolved_path}' must contain a JSON object")
+
+    if "id" in payload:
+        speaker = SpeakerData.model_validate(payload)
+        return {speaker.id: speaker}
+
+    speakers: dict[str, SpeakerData] = {}
+    for speaker_id, speaker_payload in payload.items():
+        if not isinstance(speaker_payload, dict):
+            raise ValueError(
+                f"speaker definitions file '{resolved_path}' must map speaker ids to objects"
+            )
+        normalized_payload = dict(speaker_payload)
+        normalized_payload.setdefault("id", speaker_id)
+        speaker = SpeakerData.model_validate(normalized_payload)
+        speakers[speaker_id] = speaker
+    return speakers
+
+
+def resolve_speaker_definitions(
+    definitions: SpeakerDefinitionsData | None,
+    *,
+    base_dir: str | Path | None = None,
+) -> dict[str, SpeakerData] | None:
+    inline = inline_speakers(definitions)
+    if inline is not None:
+        return {speaker_id: speaker.model_copy(deep=True) for speaker_id, speaker in inline.items()}
+    if definitions is None:
+        return None
+    return load_speaker_definitions_file(definitions.path, base_dir=base_dir)
 
 
 def _parse_raw_expression(expr: str) -> sp.Expr:
@@ -612,12 +662,22 @@ class Score:
         return "fither-score-v2"
 
     @classmethod
-    def from_schema(cls, score: FitherScoreV2Data) -> "Score":
+    def from_schema(
+        cls,
+        score: FitherScoreV2Data,
+        *,
+        base_dir: str | Path | None = None,
+        resolve_speakers_ref: bool = False,
+    ) -> "Score":
         expression_context = ExpressionContext.from_schema(score.expression_context)
-        inline = inline_speakers(score.speakers)
+        resolved = (
+            resolve_speaker_definitions(score.speakers, base_dir=base_dir)
+            if resolve_speakers_ref
+            else inline_speakers(score.speakers)
+        )
         speakers = (
-            {speaker_id: Speaker.from_schema(speaker) for speaker_id, speaker in inline.items()}
-            if inline is not None
+            {speaker_id: Speaker.from_schema(speaker) for speaker_id, speaker in resolved.items()}
+            if resolved is not None
             else score.speakers.model_copy(deep=True)
         )
         return cls(
@@ -870,12 +930,22 @@ class VocalMotor:
         return "fither-vocal-motor-control-v1"
 
     @classmethod
-    def from_schema(cls, control: VocalMotorControlData) -> "VocalMotor":
+    def from_schema(
+        cls,
+        control: VocalMotorControlData,
+        *,
+        base_dir: str | Path | None = None,
+        resolve_speakers_ref: bool = False,
+    ) -> "VocalMotor":
         expression_context = ExpressionContext.from_schema(control.expression_context)
-        inline = inline_speakers(control.speakers)
+        resolved = (
+            resolve_speaker_definitions(control.speakers, base_dir=base_dir)
+            if resolve_speakers_ref
+            else inline_speakers(control.speakers)
+        )
         speakers = (
-            {speaker_id: Speaker.from_schema(speaker) for speaker_id, speaker in inline.items()}
-            if inline is not None
+            {speaker_id: Speaker.from_schema(speaker) for speaker_id, speaker in resolved.items()}
+            if resolved is not None
             else (
                 control.speakers.model_copy(deep=True)
                 if control.speakers is not None
@@ -908,3 +978,31 @@ class VocalMotor:
 
     def to_json(self, *, indent: int | None = None) -> str:
         return self.to_schema().model_dump_json(indent=indent)
+
+
+def load_score_file(
+    path: str | Path,
+    *,
+    resolve_speakers_ref: bool = True,
+) -> Score:
+    score_path = Path(path)
+    score = FitherScoreV2Data.model_validate_json(score_path.read_text(encoding="utf-8"))
+    return Score.from_schema(
+        score,
+        base_dir=score_path.parent,
+        resolve_speakers_ref=resolve_speakers_ref,
+    )
+
+
+def load_vocal_motor_file(
+    path: str | Path,
+    *,
+    resolve_speakers_ref: bool = True,
+) -> VocalMotor:
+    control_path = Path(path)
+    control = VocalMotorControlData.model_validate_json(control_path.read_text(encoding="utf-8"))
+    return VocalMotor.from_schema(
+        control,
+        base_dir=control_path.parent,
+        resolve_speakers_ref=resolve_speakers_ref,
+    )

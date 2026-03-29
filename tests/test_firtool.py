@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import shutil
 import subprocess
 
@@ -6,6 +7,52 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _speakered_dialogue(tmp_path: Path) -> Path:
+    speakers_dir = tmp_path / "speakers"
+    speakers_dir.mkdir()
+    (speakers_dir / "s1.json").write_text(
+        json.dumps(
+            {
+                "id": "S1",
+                "name": "Speaker One",
+                "channel": 1,
+                "instrument": "oboe",
+                "base_register_midi": 60,
+            }
+        ),
+        encoding="utf-8",
+    )
+    input_path = tmp_path / "tiny.fir"
+    input_path.write_text(
+        "---\n"
+        "speakers:\n"
+        "  S1:\n"
+        "    path: speakers/s1.json\n"
+        "---\n"
+        "S1: k\n",
+        encoding="utf-8",
+    )
+    return input_path
+
+
+def _inline_speakered_dialogue(tmp_path: Path) -> Path:
+    input_path = tmp_path / "tiny_inline.fir"
+    input_path.write_text(
+        "---\n"
+        "speakers:\n"
+        "  S1:\n"
+        "    id: S1\n"
+        "    name: Inline Speaker\n"
+        "    channel: 1\n"
+        "    instrument: oboe\n"
+        "    base_register_midi: 60\n"
+        "---\n"
+        "S1: k\n",
+        encoding="utf-8",
+    )
+    return input_path
 
 
 def _audio_deps_available() -> bool:
@@ -82,3 +129,85 @@ def test_firtool_writing_subcommand_generates_svg(tmp_path: Path):
     assert output_path.exists()
     assert output_path.stat().st_size > 0
     assert "<svg" in output_path.read_text(encoding="utf-8")
+
+
+def test_firtool_score_subcommand_preserves_input_speaker_reference_by_default(tmp_path: Path):
+    out_dir = tmp_path / "generated"
+    input_path = _speakered_dialogue(tmp_path)
+
+    subprocess.run(
+        [str(ROOT / "firtool"), "score", str(input_path), "--out-dir", str(out_dir)],
+        check=True,
+        cwd=str(ROOT),
+    )
+
+    score_path = out_dir / "tiny.score.json"
+    payload = json.loads(score_path.read_text(encoding="utf-8"))
+
+    assert payload["speakers"]["type"] == "external_file"
+    assert payload["speakers"]["path"] == "../speakers/s1.json"
+    assert not (out_dir / "tiny.speakers.json").exists()
+
+
+def test_firtool_score_subcommand_inlines_when_input_speakers_are_inline(tmp_path: Path):
+    out_dir = tmp_path / "generated"
+    input_path = _inline_speakered_dialogue(tmp_path)
+
+    subprocess.run(
+        [str(ROOT / "firtool"), "score", str(input_path), "--out-dir", str(out_dir)],
+        check=True,
+        cwd=str(ROOT),
+    )
+
+    score_path = out_dir / "tiny_inline.score.json"
+    payload = json.loads(score_path.read_text(encoding="utf-8"))
+
+    assert "type" not in payload["speakers"]
+    assert payload["speakers"]["S1"]["name"] == "Inline Speaker"
+
+
+def test_firtool_score_subcommand_can_embed_speakers(tmp_path: Path):
+    out_dir = tmp_path / "generated"
+    input_path = _speakered_dialogue(tmp_path)
+
+    subprocess.run(
+        [
+            str(ROOT / "firtool"),
+            "score",
+            str(input_path),
+            "--out-dir",
+            str(out_dir),
+            "--embed-speakers",
+        ],
+        check=True,
+        cwd=str(ROOT),
+    )
+
+    score_path = out_dir / "tiny.score.json"
+    payload = json.loads(score_path.read_text(encoding="utf-8"))
+
+    assert "type" not in payload["speakers"]
+    assert payload["speakers"]["S1"]["name"] == "Speaker One"
+    assert not (out_dir / "tiny.speakers.json").exists()
+
+
+def test_firtool_vocal_motor_subcommand_resolves_external_score_speakers(tmp_path: Path):
+    out_dir = tmp_path / "generated"
+    input_path = _speakered_dialogue(tmp_path)
+
+    subprocess.run(
+        [str(ROOT / "firtool"), "score", str(input_path), "--out-dir", str(out_dir)],
+        check=True,
+        cwd=str(ROOT),
+    )
+    subprocess.run(
+        [str(ROOT / "firtool"), "vocal-motor", str(out_dir / "tiny.score.json"), "--out-dir", str(out_dir)],
+        check=True,
+        cwd=str(ROOT),
+    )
+
+    output_path = out_dir / "tiny.vocal_motor.json"
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+
+    assert payload["speakers"]["type"] == "external_file"
+    assert payload["speakers"]["path"] == "../speakers/s1.json"
