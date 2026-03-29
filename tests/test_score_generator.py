@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.romanization_parser import parse_dialogue
+from src.romanization import parse_dialogue
 from src.schemas.score import FitherScoreV2Data
 from src.score_generator import (
     ScoreGenerationOptions,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from src.dsl_parser import build_cluster
-from src.romanization_parser import parse_dialogue, parse_romanization
+from src.romanization import parse_dialogue, parse_romanization
 
 
 _CURVATURE_BY_CONTOUR = {
@@ -73,4 +73,3 @@ def parse_romanization_to_clusters(text: str, id_prefix: str = "W") -> List[Dict
 
 def parse_dialogue_to_clusters(text: str, id_prefix: str = "L") -> List[Dict[str, Any]]:
     return dialogue_ast_to_clusters(parse_dialogue(text), id_prefix=id_prefix)
-

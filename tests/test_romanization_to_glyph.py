@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.layout_engine import layout_glyphs
-from src.romanization_parser import parse_dialogue, parse_romanization
+from src.romanization import parse_dialogue, parse_romanization
 from src.romanization_to_glyph import (
     dialogue_ast_to_clusters,
     parse_dialogue_to_clusters,

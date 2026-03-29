@@ -11,7 +11,9 @@ try:
 except ModuleNotFoundError:
     HAS_YAML = False
 
-from src.romanization_parser import (
+from src.romanization import (
+    Dialogue,
+    RomanizedText,
     parse_dialogue,
     parse_dialogue_line,
     parse_mood_cluster,
@@ -88,6 +90,16 @@ def test_parse_mood_cluster_allows_multiple_knowledge_markers():
     assert mood["knowledge"] == '">'
 
 
+def test_romanization_model_roundtrips_text():
+    text = "k2<1>3 q4 = [[?-:]]"
+    parsed = parse_romanization(text)
+
+    assert parsed.to_text() == text
+
+    rebuilt = RomanizedText.from_schema(parsed.to_schema())
+    assert rebuilt.to_text() == text
+
+
 def test_reject_bad_symbol():
     with pytest.raises(ValueError):
         parse_romanized_word("x")
@@ -110,6 +122,18 @@ def test_parse_dialogue_multiline():
     assert parsed["lines"][0]["speaker"] == "S1"
     assert parsed["lines"][1]["speaker"] == "S2"
     assert parsed["lines"][1]["utterance"]["mood"]["raw"] == "?0"
+
+
+def test_dialogue_model_roundtrips_text_and_source_path():
+    text = "S1: q<′ k″ = ⟦.>⟧\nS2: < k<′ ⟦?0⟧"
+    parsed = parse_dialogue(text, source_path="examples/sample_dialogue.fir")
+
+    assert parsed.to_text() == text
+    assert parsed.source_path == "examples/sample_dialogue.fir"
+
+    rebuilt = Dialogue.from_schema(parsed.to_schema())
+    assert rebuilt.to_text() == text
+    assert rebuilt.source_path == "examples/sample_dialogue.fir"
 
 
 def test_parse_dialogue_line_rejects_invalid_speaker_id():

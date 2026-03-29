@@ -21,7 +21,7 @@ from src.audio_renderer import (
 from src.audacity_labels import write_audacity_labels
 from src.dsl_parser import parse_dsl
 from src.layout_engine import layout_clusters_columns, layout_glyphs
-from src.romanization_parser import parse_dialogue, parse_romanization
+from src.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
 from src.romanization_to_glyph import dialogue_ast_to_clusters, romanization_ast_to_clusters
 from src.schemas.score import FitherScoreV2Data
 from src.score_generator import generate_score_from_parsed_dialogue
@@ -88,20 +88,18 @@ def _score_from_fir(input_path: Path):
         if source.lstrip().startswith("---"):
             raise ValueError(f"{input_path}: {exc}") from exc
         roman_ast = parse_romanization(source)
-        dialogue_ast = {
-            "type": "dialogue",
-            "metadata": metadata,
-            "lines": [
-                {
-                    "type": "dialogueLine",
-                    "raw": source.strip(),
-                    "speaker": "S1",
-                    "direction": None,
-                    "utterance": roman_ast,
-                }
+        dialogue_ast = Dialogue(
+            metadata=metadata,
+            lines=[
+                DialogueLine(
+                    raw=source.strip(),
+                    speaker="S1",
+                    direction=None,
+                    utterance=roman_ast,
+                )
             ],
-            "source_path": str(input_path),
-        }
+            source_path=str(input_path),
+        )
         score = generate_score_from_parsed_dialogue(dialogue_ast)
         clusters = romanization_ast_to_clusters(roman_ast)
         return score, clusters, metadata

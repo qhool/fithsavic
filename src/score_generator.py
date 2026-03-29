@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Literal
 
 from src.melody_variants import base_melody_tune, interpolate_tune_midi
-from src.romanization_parser import parse_dialogue
+from src.romanization import Dialogue, DialogueLine, MoodCluster, Word, parse_dialogue
 from src.speech_models import (
     CharacteristicTune,
     ChunkMetadata,
@@ -59,19 +59,19 @@ def _stable_seed(*parts: object) -> int:
     return int.from_bytes(hashlib.sha256(raw.encode("utf-8")).digest()[:8], "big")
 
 
-def _cluster_to_bracketed(mood: Dict[str, Any] | None) -> str:
+def _cluster_to_bracketed(mood: MoodCluster | None) -> str:
     if not mood:
         return "⟦.⟧"
-    raw = mood.get("raw", "")
-    style = mood.get("bracketStyle", "unicode")
+    raw = mood.raw
+    style = mood.bracket_style
     if style == "ascii":
         return f"[[{raw}]]"
     return f"⟦{raw}⟧"
 
 
-def _metadata_speaker_overrides(dialogue: Dict[str, Any]) -> dict[str, Any]:
-    metadata = dialogue.get("metadata")
-    if not isinstance(metadata, dict):
+def _metadata_speaker_overrides(dialogue: Dialogue) -> dict[str, Any]:
+    metadata = dialogue.metadata
+    if metadata is None:
         return {}
     speakers = metadata.get("speakers")
     return speakers if isinstance(speakers, dict) else {}
@@ -181,8 +181,8 @@ def _speaker_from_override(
 def _build_speakers(dialogue: Dict[str, Any], options: ScoreGenerationOptions) -> dict[str, Speaker]:
     overrides = _metadata_speaker_overrides(dialogue)
     speakers: dict[str, Speaker] = {}
-    for line in dialogue.get("lines", []):
-        speaker_id = line["speaker"]
+    for line in dialogue.lines:
+        speaker_id = line.speaker
         if speaker_id in speakers:
             continue
 
@@ -225,13 +225,14 @@ def _build_speakers(dialogue: Dict[str, Any], options: ScoreGenerationOptions) -
 
 
 def _mood_shifted_tune(
-    base_tune: CharacteristicTune, mood: Dict[str, Any] | None
+    base_tune: CharacteristicTune, mood: MoodCluster | None
 ) -> CharacteristicTune:
     points = [TuneAnchorPoint(pos=point.pos, upper_midi=point.upper_midi) for point in base_tune.anchor_points]
-    act = (mood or {}).get("act")
-    raw = (mood or {}).get("raw", "")
-    force = (mood or {}).get("force")
-    knowledge = (mood or {}).get("knowledge") or ""
+    act = mood.act if mood is not None else None
+    raw = mood.raw if mood is not None else ""
+    bias = mood.bias if mood is not None else None
+    force = mood.force if mood is not None else None
+    knowledge = mood.knowledge if mood is not None and mood.knowledge is not None else ""
 
     if act == "?":
         points[-1] = TuneAnchorPoint(pos=points[-1].pos, upper_midi=min(127, points[-1].upper_midi + 4))
@@ -262,7 +263,7 @@ def _mood_shifted_tune(
 
     if ">" in knowledge and len(points) >= 3:
         points[-2] = TuneAnchorPoint(pos=points[-2].pos, upper_midi=min(127, points[-2].upper_midi + 2))
-    if raw.endswith("0"):
+    if bias == "0":
         points[-1] = TuneAnchorPoint(pos=points[-1].pos, upper_midi=min(127, points[-1].upper_midi + 2))
 
     return CharacteristicTune(
@@ -278,11 +279,11 @@ def _mood_shifted_tune(
 
 def _variation_profile_for_tune(
     tune: CharacteristicTune,
-    mood: Dict[str, Any] | None,
+    mood: MoodCluster | None,
 ) -> TuneVariationProfile:
     mids = [point.upper_midi for point in tune.anchor_points]
-    act = (mood or {}).get("act")
-    force = (mood or {}).get("force")
+    act = mood.act if mood is not None else None
+    force = mood.force if mood is not None else None
     max_anchor_shift = 2 if act in {"?", "!", "evaluative"} else 1
     max_time_shift = 0.06 if act == "?" else 0.03
     range_scale_min = 0.95
@@ -306,14 +307,18 @@ def _variation_profile_for_tune(
 
 def _realize_chunk_tune(
     speaker: Speaker,
-    mood: Dict[str, Any] | None,
+    mood: MoodCluster | None,
     chunk_id: str,
 ) -> CharacteristicTune:
     if speaker.characteristic_tune is None:
         raise ValueError(f"speaker '{speaker.id}' does not define a characteristic tune")
     mood_tune = _mood_shifted_tune(speaker.characteristic_tune, mood)
     profile = _variation_profile_for_tune(mood_tune, mood)
-    return vary_tune(mood_tune, profile, seed=_stable_seed(speaker.id, chunk_id, (mood or {}).get("raw", "")))
+    return vary_tune(
+        mood_tune,
+        profile,
+        seed=_stable_seed(speaker.id, chunk_id, mood.raw if mood is not None else ""),
+    )
 
 
 def _contour_end_interval(
@@ -351,7 +356,7 @@ def _sign(value: int) -> int:
 
 
 def _line_timing_overrides(
-    dialogue: Dict[str, Any], line: Dict[str, Any], options: ScoreGenerationOptions
+    dialogue: Dialogue, line: DialogueLine, options: ScoreGenerationOptions
 ) -> Dict[str, int]:
     defaults = {
         "syllable_duration_ticks": options.syllable_duration_ticks,
@@ -361,15 +366,15 @@ def _line_timing_overrides(
         "whistle_offset_ticks": options.whistle_offset_ticks,
     }
 
-    metadata = dialogue.get("metadata")
-    if not isinstance(metadata, dict):
+    metadata = dialogue.metadata
+    if metadata is None:
         return defaults
 
     timing_map = metadata.get("speech_timing")
     if not isinstance(timing_map, dict):
         return defaults
 
-    direction = line.get("direction")
+    direction = line.direction
     if not direction:
         return defaults
 
@@ -403,14 +408,14 @@ def _speaker_output(
 
 
 def _build_romanization_subtitles(
-    words: list[dict[str, Any]],
+    words: list[Word],
     word_starts_s: list[float],
     chunk_duration_s: float,
 ) -> list[SubtitleBlock]:
     if not words:
         return []
 
-    tokens = [word["raw"] for word in words]
+    tokens = [word.raw for word in words]
     text = ""
     token_spans: list[TokenSpan] = []
     cursor = 0
@@ -445,14 +450,15 @@ def _build_romanization_subtitles(
 
 
 def generate_score_from_parsed_dialogue(
-    dialogue: Dict[str, Any], options: ScoreGenerationOptions | None = None
+    dialogue: Dialogue | Dict[str, Any], options: ScoreGenerationOptions | None = None
 ) -> Score:
+    dialogue = Dialogue.from_data(dialogue)
     options = options or ScoreGenerationOptions()
-    if options.source_dir is None and isinstance(dialogue.get("source_path"), str):
+    if options.source_dir is None and isinstance(dialogue.source_path, str):
         options = ScoreGenerationOptions(
             **{
                 **options.__dict__,
-                "source_dir": str(Path(dialogue["source_path"]).resolve().parent),
+                "source_dir": str(Path(dialogue.source_path).resolve().parent),
             }
         )
     speakers = _build_speakers(dialogue, options)
@@ -460,18 +466,18 @@ def generate_score_from_parsed_dialogue(
 
     chunks: list[ScoreChunk] = []
     start_tick = 0
-    for idx, line in enumerate(dialogue.get("lines", [])):
-        utterance_ast = line["utterance"]
-        words = utterance_ast.get("words", [])
+    for idx, line in enumerate(dialogue.lines):
+        utterance_ast = line.utterance
+        words = utterance_ast.words
         timing = _line_timing_overrides(dialogue, line, options)
         syllable_duration_ticks = timing["syllable_duration_ticks"]
         word_gap_ticks = timing["word_gap_ticks"]
         whistle_offset_ticks = timing["whistle_offset_ticks"]
 
-        speaker = speakers[line["speaker"]]
-        realized_tune = _realize_chunk_tune(speaker, utterance_ast.get("mood"), f"u{idx + 1}")
+        speaker = speakers[line.speaker]
+        realized_tune = _realize_chunk_tune(speaker, utterance_ast.mood, f"u{idx + 1}")
 
-        total_syllables = sum(len(word.get("syllables", [])) for word in words)
+        total_syllables = sum(len(word.syllables) for word in words)
         duration_ticks = total_syllables * syllable_duration_ticks
         if words:
             duration_ticks += (len(words) - 1) * word_gap_ticks
@@ -480,9 +486,9 @@ def generate_score_from_parsed_dialogue(
         lower_notes: list[NoteEvent] = []
         clacks: list[ClackEvent] = []
         interval_stream = [
-            width_class_semitones(WidthClass(int(syllable["widthLevel"])))
+            width_class_semitones(WidthClass(int(syllable.width_level)))
             for word in words
-            for syllable in word.get("syllables", [])
+            for syllable in word.syllables
         ]
         word_starts_s: list[float] = []
 
@@ -491,7 +497,7 @@ def generate_score_from_parsed_dialogue(
         base_register = speaker.base_register_midi or options.default_base_register_midi
         for word_index, word in enumerate(words):
             word_starts_s.append(cursor * sec_per_tick)
-            for syllable in word.get("syllables", []):
+            for syllable in word.syllables:
                 midpoint = cursor + (syllable_duration_ticks / 2)
                 rel_pos = midpoint / max(duration_ticks, 1)
                 upper_midi = interpolate_tune_midi(realized_tune, rel_pos)
@@ -504,13 +510,13 @@ def generate_score_from_parsed_dialogue(
                     else None
                 )
                 end_interval = _contour_end_interval(
-                    str(syllable["contour"]),
+                    str(syllable.contour),
                     interval,
                     previous_interval,
                     next_interval,
                 )
 
-                note_start_ticks = cursor + (0 if syllable["onset"] == "none" else whistle_offset_ticks)
+                note_start_ticks = cursor + (0 if syllable.onset == "none" else whistle_offset_ticks)
                 note_duration_ticks = max(1, syllable_duration_ticks - (note_start_ticks - cursor))
                 note_start_s = note_start_ticks * sec_per_tick
                 note_duration_s = note_duration_ticks * sec_per_tick
@@ -528,7 +534,7 @@ def generate_score_from_parsed_dialogue(
 
                 lower_start_degree = upper_degree - interval
                 lower_end_degree = upper_degree - end_interval
-                if syllable["contour"] == "parallel":
+                if syllable.contour == "parallel":
                     lower_notes.append(
                         NoteEvent(
                             start=note_start_s,
@@ -563,7 +569,7 @@ def generate_score_from_parsed_dialogue(
                         )
                     )
 
-                onset = str(syllable["onset"])
+                onset = str(syllable.onset)
                 if onset == "soft":
                     clacks.append(ClackEvent(start=cursor * sec_per_tick, clack_type=ClackType.SOFT))
                 elif onset == "hard":
@@ -579,7 +585,7 @@ def generate_score_from_parsed_dialogue(
         chunks.append(
             ScoreChunk(
                 id=f"u{idx + 1}",
-                speaker=line["speaker"],
+                speaker=line.speaker,
                 start=start_tick * sec_per_tick,
                 duration=chunk_duration_s,
                 metadata=ChunkMetadata(),
@@ -592,11 +598,11 @@ def generate_score_from_parsed_dialogue(
             )
         )
 
-        if idx < len(dialogue.get("lines", [])) - 1:
-            next_speaker = dialogue["lines"][idx + 1]["speaker"]
+        if idx < len(dialogue.lines) - 1:
+            next_speaker = dialogue.lines[idx + 1].speaker
             gap_ticks = (
                 timing["speaker_change_gap_ticks"]
-                if next_speaker != line["speaker"]
+                if next_speaker != line.speaker
                 else timing["line_gap_ticks"]
             )
         else:

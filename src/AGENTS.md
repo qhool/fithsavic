@@ -10,7 +10,7 @@ This file applies to everything under `src/`, except where a deeper `AGENTS.md` 
 - `score_to_vocal_motor.py`: runtime score -> runtime vocal motor
 - `audio_renderer.py`: score-driven audio/MIDI rendering
 - `audacity_labels.py`: label export
-- `romanization_parser.py`: `.fir` / romanization parsing
+- `romanization.py`: `.fir` / romanization parsing and runtime models
 
 ## Rules
 - Do not import schema classes into general runtime modules unless you are working inside `speech_models.py`.
