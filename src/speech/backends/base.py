@@ -3,10 +3,15 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
+import time
 from typing import Callable
 import wave
 
 from src.core.speech_models import Signal, VocalMotor, VocalMotorChunk
+from src.logging_utils import get_logger
+
+
+logger = get_logger(__name__)
 
 
 CHANNEL_NAMES = (
@@ -29,6 +34,40 @@ CHANNEL_NAMES = (
     "jaw.position",
     "jaw.clack_drive",
 )
+CONTROL_SAMPLING_PROGRESS_INTERVAL_S = 5.0
+
+
+def _series_summary(values: list[float] | tuple[float, ...]) -> str:
+    if not values:
+        return "empty"
+    return (
+        f"n={len(values)} "
+        f"min={min(values):.6g} "
+        f"max={max(values):.6g} "
+        f"first={values[0]:.6g} "
+        f"last={values[-1]:.6g}"
+    )
+
+
+def _emit_control_sampling_progress(
+    *,
+    chunk_id: str,
+    channel_name: str,
+    sample_index: int,
+    total_samples: int,
+    elapsed_s: float,
+) -> None:
+    percent = (100.0 * sample_index / total_samples) if total_samples else 100.0
+    message = (
+        "CONTROL SAMPLING PROGRESS "
+        f"chunk={chunk_id} "
+        f"channel={channel_name} "
+        f"sample={sample_index}/{total_samples} "
+        f"percent={percent:.1f}% "
+        f"elapsed={elapsed_s:.1f}s"
+    )
+    print(message, flush=True)
+    logger.info(message)
 
 
 @dataclass(frozen=True)
@@ -112,10 +151,13 @@ class DocumentAudioRenderResult:
 
 def uniform_sample_times(duration: float, time_step: float) -> tuple[float, ...]:
     if time_step <= 0:
+        logger.error("Requested sample times with non-positive time_step=%s", time_step)
         raise ValueError("time_step must be positive")
     if duration < 0:
+        logger.error("Requested sample times with negative duration=%s", duration)
         raise ValueError("duration must be non-negative")
     if duration == 0:
+        logger.warning("Requested sample times for zero-duration interval")
         return (0.0,)
     count = max(1, int(round(duration / time_step)))
     times = [index * time_step for index in range(count + 1)]
@@ -131,6 +173,13 @@ def evaluate_chunk_channels(
     chunk: VocalMotorChunk,
     sample_times: tuple[float, ...],
 ) -> dict[str, tuple[float, ...]]:
+    logger.info(
+        "Generating control function data from vocal_motor chunk=%s speaker=%s channels=%d samples=%d",
+        chunk.id,
+        chunk.speaker,
+        len(CHANNEL_NAMES),
+        len(sample_times),
+    )
     context = vocal_motor.expression_context
     values: dict[str, list[float]] = {channel_name: [] for channel_name in CHANNEL_NAMES}
 
@@ -156,17 +205,68 @@ def evaluate_chunk_channels(
 
     signal_map = {channel_name: accessor(chunk) for channel_name, accessor in accessors.items()}
     clack_by_time = {clack.t: clack.closure_drive for clack in chunk.channels.jaw.clacks}
+    clamped_sample_times = tuple(max(0.0, min(chunk.duration, sample_t)) for sample_t in sample_times)
 
-    for sample_t in sample_times:
-        local_t = max(0.0, min(chunk.duration, sample_t))
-        for channel_name, signal in signal_map.items():
-            values[channel_name].append(signal.evaluate(context, t=local_t))
-        values["jaw.clack_drive"].append(clack_by_time.get(local_t, 0.0))
+    logger.debug(
+        "Prepared signal map for chunk=%s: %s",
+        chunk.id,
+        ", ".join(signal_map.keys()),
+    )
+    for channel_index, (channel_name, signal) in enumerate(signal_map.items(), start=1):
+        logger.debug(
+            "Evaluating channel %d/%d chunk=%s channel=%s piecewise=%s",
+            channel_index,
+            len(signal_map),
+            chunk.id,
+            channel_name,
+            signal.is_piecewise,
+        )
+        compiled_evaluator = signal.compile_evaluator(context, end=chunk.duration)
+        logger.debug("Compiled runtime SymPy evaluator for chunk=%s channel=%s", chunk.id, channel_name)
+        series: list[float] = []
+        started_at = time.monotonic()
+        next_progress_at = started_at + CONTROL_SAMPLING_PROGRESS_INTERVAL_S
+        total_samples = len(clamped_sample_times)
+        for sample_index, local_t in enumerate(clamped_sample_times, start=1):
+            series.append(compiled_evaluator(local_t))
+            now = time.monotonic()
+            if now >= next_progress_at:
+                _emit_control_sampling_progress(
+                    chunk_id=chunk.id,
+                    channel_name=channel_name,
+                    sample_index=sample_index,
+                    total_samples=total_samples,
+                    elapsed_s=now - started_at,
+                )
+                while now >= next_progress_at:
+                    next_progress_at += CONTROL_SAMPLING_PROGRESS_INTERVAL_S
+        values[channel_name].extend(series)
+        logger.debug(
+            "Evaluated channel %s for chunk=%s %s",
+            channel_name,
+            chunk.id,
+            _series_summary(series),
+        )
 
+    logger.debug("Evaluating clack drive channel for chunk=%s clacks=%d", chunk.id, len(clack_by_time))
+    clack_series = [clack_by_time.get(local_t, 0.0) for local_t in clamped_sample_times]
+    values["jaw.clack_drive"].extend(clack_series)
+    logger.debug(
+        "Evaluated channel jaw.clack_drive for chunk=%s %s",
+        chunk.id,
+        _series_summary(clack_series),
+    )
+
+    logger.info(
+        "Finished control function data generation for chunk=%s speaker=%s",
+        chunk.id,
+        chunk.speaker,
+    )
     return {channel_name: tuple(series) for channel_name, series in values.items()}
 
 
 def _mix_samples(length: int, segments: list[tuple[int, tuple[float, ...]]]) -> tuple[float, ...]:
+    logger.debug("Mixing %d sample segments into buffer length=%d", len(segments), length)
     mixed = [0.0] * length
     for start_index, samples in segments:
         for offset, value in enumerate(samples):
@@ -178,6 +278,7 @@ def _mix_samples(length: int, segments: list[tuple[int, tuple[float, ...]]]) -> 
 
 def _write_wav(samples: tuple[float, ...], sample_rate: int, wav_path: Path) -> None:
     wav_path.parent.mkdir(parents=True, exist_ok=True)
+    logger.info("Writing WAV file path=%s sample_rate=%d samples=%d", wav_path, sample_rate, len(samples))
     peak = max((abs(sample) for sample in samples), default=0.0)
     scale = 32767.0 if peak <= 1.0 else 32767.0 / peak
     pcm_frames = bytearray()
@@ -198,8 +299,10 @@ class SpeechBackend(ABC):
 
     def __init__(self, *, time_step: float) -> None:
         if time_step <= 0:
+            logger.critical("Backend initialized with invalid time_step=%s", time_step)
             raise ValueError("time_step must be positive")
         self.time_step = float(time_step)
+        logger.debug("Initialized backend %s with time_step=%s", self.name, self.time_step)
 
     @abstractmethod
     def render_chunk(
@@ -229,8 +332,10 @@ class SpeechBackend(ABC):
     ) -> SpeakerRenderResult:
         chunks = tuple(chunk for chunk in sorted(vocal_motor.chunks, key=lambda item: item.start) if chunk.speaker == speaker_id)
         if not chunks:
+            logger.error("Requested speaker render for missing speaker=%s", speaker_id)
             raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
 
+        logger.info("Rendering speaker control timeline for speaker=%s chunks=%d", speaker_id, len(chunks))
         rendered_chunks = tuple(self.render_chunk(vocal_motor, chunk) for chunk in chunks)
         absolute_end = max(chunk.start + chunk.duration for chunk in chunks)
         sample_times = uniform_sample_times(absolute_end, self.time_step)
@@ -257,6 +362,7 @@ class SpeechBackend(ABC):
 
     def render_document(self, vocal_motor: VocalMotor) -> DocumentRenderResult:
         speaker_ids = tuple(dict.fromkeys(chunk.speaker for chunk in vocal_motor.chunks))
+        logger.info("Rendering control document for %d speakers", len(speaker_ids))
         rendered = {
             speaker_id: self.render_speaker(vocal_motor, speaker_id)
             for speaker_id in speaker_ids
@@ -281,8 +387,15 @@ class SpeechBackend(ABC):
             if chunk.speaker == speaker_id
         )
         if not chunks:
+            logger.error("Requested speaker audio render for missing speaker=%s", speaker_id)
             raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
 
+        logger.info(
+            "Rendering speaker audio for speaker=%s chunks=%d sample_rate=%d",
+            speaker_id,
+            len(chunks),
+            sample_rate,
+        )
         rendered_chunks = tuple(
             self.render_chunk_audio(vocal_motor, chunk, sample_rate=sample_rate)
             for chunk in chunks
@@ -323,6 +436,11 @@ class SpeechBackend(ABC):
         output_wav_path: str | Path | None = None,
     ) -> DocumentAudioRenderResult:
         speaker_ids = tuple(dict.fromkeys(chunk.speaker for chunk in vocal_motor.chunks))
+        logger.info(
+            "Rendering document audio for %d speakers at sample_rate=%d",
+            len(speaker_ids),
+            sample_rate,
+        )
         speakers = {
             speaker_id: self.render_speaker_audio(vocal_motor, speaker_id, sample_rate=sample_rate)
             for speaker_id in speaker_ids

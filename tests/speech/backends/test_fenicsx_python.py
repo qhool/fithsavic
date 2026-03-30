@@ -1,18 +1,25 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import wave
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from src.core.romanization import parse_dialogue
 from src.core.speech_models import VocalMotor
+from src.pipeline.score_generation import ScoreGenerationOptions, generate_score_from_parsed_dialogue
+from src.pipeline.score_to_vocal_motor import translate_score_to_vocal_motor
 from src.schemas.vocal_motor import VocalMotorControlData
 from src.speech.backends import FenicsxPythonBackend
 from src.speech.backends.base import CHANNEL_NAMES
 
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _load_fixture(name: str) -> dict:
@@ -22,6 +29,16 @@ def _load_fixture(name: str) -> dict:
 def _load_vocal_motor_fixture() -> VocalMotor:
     payload = VocalMotorControlData.model_validate(_load_fixture("vocal_motor_control_example.json"))
     return VocalMotor.from_schema(payload)
+
+
+def _load_sample_dialogue_vocal_motor() -> VocalMotor:
+    source_path = REPO_ROOT / "examples" / "sample_dialogue.fir"
+    dialogue = parse_dialogue(source_path.read_text(encoding="utf-8"), source_path=source_path)
+    score = generate_score_from_parsed_dialogue(
+        dialogue,
+        ScoreGenerationOptions(source_dir=str(REPO_ROOT)),
+    )
+    return translate_score_to_vocal_motor(score)
 
 
 def test_fenicsx_backend_render_chunk_samples_control_channels():
@@ -138,3 +155,63 @@ def test_fenicsx_backend_render_chunk_audio_invokes_worker(monkeypatch, tmp_path
     assert rendered.wav_path == output_wav
     assert len(rendered.samples) == 32
     assert rendered.extra["diagnostics"]["sample_count"] == 32
+
+
+@pytest.mark.skipif(
+    os.environ.get("RUN_SAMPLE_DIALOG_TESTS") != "1",
+    reason="Set RUN_SAMPLE_DIALOG_TESTS=1 to run the full sample dialogue backend render test",
+)
+def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, tmp_path):
+    backend = FenicsxPythonBackend(python_executable="/tmp/fake-fenicsx-python")
+    vocal_motor = _load_sample_dialogue_vocal_motor()
+    output_wav = tmp_path / "sample_dialogue.wav"
+    worker_calls: list[tuple[str, str, int]] = []
+
+    def _fake_run(cmd, cwd, capture_output, text):
+        assert cmd[0] == "/tmp/fake-fenicsx-python"
+        assert cmd[1].endswith("_fenicsx_worker.py")
+        assert cwd == backend.repo_root
+        input_path = Path(cmd[2])
+        wav_path = Path(cmd[3])
+        diagnostics_path = Path(cmd[4])
+        payload = json.loads(input_path.read_text(encoding="utf-8"))
+        sample_count = len(payload["channels"]["jaw.position"])
+        worker_calls.append((payload["speaker_id"], payload["chunk_id"], sample_count))
+
+        wav_path.parent.mkdir(parents=True, exist_ok=True)
+        frame = (750).to_bytes(2, byteorder="little", signed=True)
+        with wave.open(str(wav_path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(payload["sample_rate"])
+            handle.writeframes(frame * sample_count)
+
+        diagnostics_path.write_text(
+            json.dumps(
+                {
+                    "sample_rate": payload["sample_rate"],
+                    "sample_count": sample_count,
+                    "duration_s": sample_count / payload["sample_rate"],
+                    "metrics": {"worker_calls": len(worker_calls)},
+                }
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.run", _fake_run)
+
+    rendered = backend.render_document_audio(
+        vocal_motor,
+        sample_rate=100,
+        output_wav_path=output_wav,
+    )
+
+    assert rendered.backend_name == "fenicsx-python"
+    assert rendered.wav_path == output_wav
+    assert output_wav.exists()
+    assert set(rendered.speakers.keys()) == {"S1", "S2"}
+    assert len(worker_calls) == len(vocal_motor.chunks)
+    assert len(rendered.speakers["S1"].chunks) > len(rendered.speakers["S2"].chunks)
+    assert len(rendered.samples) >= int(14.0 * 100)
+    assert any(abs(sample) > 0 for sample in rendered.samples)

@@ -12,8 +12,11 @@ from typing import Dict, List, Tuple
 import mido
 
 from src.core.speech_models import EqualScale, NoteEvent, RatioScale, Score, Speaker, SpeakerFileRef
+from src.logging_utils import get_logger
 
 MIDI_TICKS_PER_SECOND = 1000
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -155,6 +158,7 @@ def _speaker_lower_channel(channel_1_based: int | None) -> int:
 
 def _inline_speakers_or_raise(score: Score) -> dict[str, Speaker]:
     if isinstance(score.speakers, SpeakerFileRef):
+        logger.error("Renderer received unresolved external speaker reference path=%s", score.speakers.path)
         raise ValueError("rendering requires inline speaker metadata; external speaker references are not resolved here")
     return score.speakers
 
@@ -217,11 +221,13 @@ def _collect_speaker_events(
     dict[str, List[Tuple[int, mido.Message]]],
 ]:
     speakers = _inline_speakers_or_raise(score)
+    logger.info("Collecting MIDI events for %d speakers across %d chunks", len(speakers), len(score.chunks))
     high_events = {speaker_id: [] for speaker_id in speakers}
     low_events = {speaker_id: [] for speaker_id in speakers}
     clack_events = {speaker_id: [] for speaker_id in speakers}
 
     for chunk in score.chunks:
+        logger.debug("Collecting events for chunk=%s speaker=%s", chunk.id, chunk.speaker)
         speaker = speakers[chunk.speaker]
         upper_channel = _speaker_upper_channel(speaker.channel)
         lower_channel = _speaker_lower_channel(speaker.channel)
@@ -271,6 +277,7 @@ def write_score_to_midi(score: Score, midi_path: str | Path) -> Path:
     speakers = _inline_speakers_or_raise(score)
     midi_path = Path(midi_path)
     midi_path.parent.mkdir(parents=True, exist_ok=True)
+    logger.info("Writing score to MIDI path=%s speakers=%d", midi_path, len(speakers))
 
     mid = mido.MidiFile(ticks_per_beat=_score_ticks_per_beat(score))
     tempo_track = mido.MidiTrack()
@@ -326,6 +333,7 @@ def write_score_to_midi(score: Score, midi_path: str | Path) -> Path:
     mid.tracks.append(clack_track)
 
     mid.save(str(midi_path))
+    logger.debug("Saved MIDI file path=%s tracks=%d", midi_path, len(mid.tracks))
     return midi_path
 
 
@@ -335,6 +343,7 @@ def write_score_tracks_to_wav(
     speakers = _inline_speakers_or_raise(score)
     tracks_dir = Path(tracks_dir)
     tracks_dir.mkdir(parents=True, exist_ok=True)
+    logger.info("Writing per-speaker WAV tracks to %s", tracks_dir)
     midi_dir = tracks_dir / "midi"
     midi_dir.mkdir(parents=True, exist_ok=True)
     bend_range = 12
@@ -352,6 +361,7 @@ def write_score_tracks_to_wav(
     ) -> None:
         midi_path = midi_dir / f"{speaker_id}.{suffix}.mid"
         wav_path = tracks_dir / f"{speaker_id}.{suffix}.wav"
+        logger.debug("Rendering track speaker=%s suffix=%s midi=%s wav=%s", speaker_id, suffix, midi_path, wav_path)
 
         mid = mido.MidiFile(ticks_per_beat=_score_ticks_per_beat(score))
         tempo_track = mido.MidiTrack()
@@ -416,6 +426,7 @@ def render_midi_to_wav(midi_path: str | Path, wav_path: str | Path, options: Aud
     midi_path = Path(midi_path)
     wav_path = Path(wav_path)
     wav_path.parent.mkdir(parents=True, exist_ok=True)
+    logger.info("Rendering MIDI to WAV midi=%s wav=%s sample_rate=%d", midi_path, wav_path, options.sample_rate)
 
     command = [
         "fluidsynth",
@@ -439,12 +450,19 @@ def render_midi_to_wav(midi_path: str | Path, wav_path: str | Path, options: Aud
     try:
         stdout, stderr = process.communicate(timeout=max(2.0, midi_length + 1.0))
     except subprocess.TimeoutExpired:
+        logger.warning("fluidsynth timed out for %s; using fallback renderer", midi_path)
         process.kill()
         stdout, stderr = process.communicate()
         _render_midi_to_wav_fallback(midi_path, wav_path, options.sample_rate)
         return wav_path
 
     if process.returncode != 0:
+        logger.critical(
+            "fluidsynth failed midi=%s returncode=%d stderr=%s",
+            midi_path,
+            process.returncode,
+            (stderr or stdout).strip(),
+        )
         raise subprocess.CalledProcessError(
             process.returncode,
             process.args,
@@ -453,8 +471,10 @@ def render_midi_to_wav(midi_path: str | Path, wav_path: str | Path, options: Aud
         )
 
     if not wav_path.exists() or wav_path.stat().st_size == 0:
+        logger.warning("fluidsynth produced no WAV output for %s; using fallback renderer", midi_path)
         _render_midi_to_wav_fallback(midi_path, wav_path, options.sample_rate)
 
+    logger.debug("Rendered WAV path=%s", wav_path)
     return wav_path
 
 
@@ -463,6 +483,7 @@ def _render_midi_to_wav_fallback(
     wav_path: Path,
     sample_rate: int,
 ) -> None:
+    logger.info("Using internal MIDI-to-WAV fallback midi=%s wav=%s", midi_path, wav_path)
     notes, total_duration = _extract_midi_notes(midi_path)
     sample_count = max(1, int(math.ceil((total_duration + 0.1) * sample_rate)))
     samples = [0.0] * sample_count
@@ -547,6 +568,7 @@ class _RenderedMidiNote:
 
 
 def _extract_midi_notes(midi_path: Path) -> tuple[list[_RenderedMidiNote], float]:
+    logger.debug("Extracting MIDI notes from %s", midi_path)
     midi_file = mido.MidiFile(str(midi_path))
     tempo = 500_000
     current_time = 0.0
@@ -606,6 +628,7 @@ def _extract_midi_notes(midi_path: Path) -> tuple[list[_RenderedMidiNote], float
             )
 
     total_duration = max((note.end for note in rendered_notes), default=max(current_time, 0.1))
+    logger.debug("Extracted %d rendered MIDI notes duration=%s", len(rendered_notes), total_duration)
     return rendered_notes, total_duration
 
 
@@ -613,6 +636,7 @@ def render_wav_to_mp3(wav_path: str | Path, mp3_path: str | Path, options: Audio
     wav_path = Path(wav_path)
     mp3_path = Path(mp3_path)
     mp3_path.parent.mkdir(parents=True, exist_ok=True)
+    logger.info("Rendering WAV to MP3 wav=%s mp3=%s quality=%d", wav_path, mp3_path, options.mp3_quality)
     subprocess.run(
         [
             "ffmpeg",
@@ -629,4 +653,5 @@ def render_wav_to_mp3(wav_path: str | Path, mp3_path: str | Path, options: Audio
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    logger.debug("Rendered MP3 path=%s", mp3_path)
     return mp3_path

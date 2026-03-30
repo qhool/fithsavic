@@ -12,6 +12,11 @@ from dolfinx import fem, mesh
 from mpi4py import MPI
 import ufl
 
+from src.logging_utils import get_logger
+
+
+logger = get_logger(__name__)
+
 
 def _sigmoid(values: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-values))
@@ -177,6 +182,12 @@ def _assemble_matrices(num_cells: int, tract_length_m: float) -> tuple[np.ndarra
 
 
 def _simulate_pressure(payload: dict[str, object]) -> tuple[np.ndarray, dict[str, float]]:
+    logger.info(
+        "Worker simulating chunk=%s speaker=%s sample_rate=%s",
+        payload.get("chunk_id"),
+        payload.get("speaker_id"),
+        payload.get("sample_rate"),
+    )
     settings = payload["settings"]
     sample_rate = int(payload["sample_rate"])
     dt = 1.0 / sample_rate
@@ -258,6 +269,7 @@ def _simulate_pressure(payload: dict[str, object]) -> tuple[np.ndarray, dict[str
 
 def _write_wav(path: Path, samples: np.ndarray, sample_rate: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    logger.debug("Worker writing WAV path=%s samples=%d sample_rate=%d", path, len(samples), sample_rate)
     pcm = bytearray()
     for sample in samples:
         encoded = int(round(max(-1.0, min(1.0, float(sample))) * 32767.0))
@@ -271,6 +283,7 @@ def _write_wav(path: Path, samples: np.ndarray, sample_rate: int) -> None:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 4:
+        logger.critical("Invalid FEniCSx worker invocation argv=%s", argv)
         raise SystemExit("usage: _fenicsx_worker.py <input.json> <output.wav> <diagnostics.json>")
 
     input_path = Path(argv[1])
@@ -278,6 +291,7 @@ def main(argv: list[str]) -> int:
     diagnostics_path = Path(argv[3])
 
     payload = json.loads(input_path.read_text(encoding="utf-8"))
+    logger.debug("Worker loaded payload from %s", input_path)
     samples, metrics = _simulate_pressure(payload)
     _write_wav(output_wav_path, samples, int(payload["sample_rate"]))
     diagnostics_path.write_text(
@@ -293,6 +307,7 @@ def main(argv: list[str]) -> int:
         ),
         encoding="utf-8",
     )
+    logger.info("Worker finished chunk=%s output=%s diagnostics=%s", payload.get("chunk_id"), output_wav_path, diagnostics_path)
     return 0
 
 

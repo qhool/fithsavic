@@ -4,6 +4,10 @@ import random
 from dataclasses import dataclass
 
 from src.core.speech_models import CharacteristicTune, TuneAnchorPoint
+from src.logging_utils import get_logger
+
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -24,8 +28,16 @@ def vary_tune(
     seed: int | None = None,
 ) -> CharacteristicTune:
     if not tune.anchor_points:
+        logger.warning("Characteristic tune %s has no anchor points; returning original tune", tune.class_)
         return tune
 
+    logger.debug(
+        "Varying tune class=%s contour=%s anchors=%d seed=%s",
+        tune.class_,
+        tune.contour,
+        len(tune.anchor_points),
+        seed,
+    )
     rng = random.Random(seed)
     base_points = [
         TuneAnchorPoint(pos=point.pos, upper_midi=point.upper_midi)
@@ -58,7 +70,7 @@ def vary_tune(
     varied[-1] = TuneAnchorPoint(pos=1.0, upper_midi=varied[-1].upper_midi)
     varied = _enforce_contour_shape(varied, tune.contour, profile)
 
-    return CharacteristicTune(
+    varied_tune = CharacteristicTune(
         class_=tune.class_,
         contour=tune.contour,
         terminal=tune.terminal,
@@ -67,6 +79,13 @@ def vary_tune(
         anchor_points=varied,
         mood_cluster=tune.mood_cluster,
     )
+    logger.info(
+        "Generated tune variation for class=%s contour=%s with %d anchors",
+        tune.class_,
+        tune.contour,
+        len(varied_tune.anchor_points),
+    )
+    return varied_tune
 
 
 def generate_tune_variants(
@@ -76,6 +95,7 @@ def generate_tune_variants(
     *,
     seed: int | None = None,
 ) -> list[CharacteristicTune]:
+    logger.info("Generating %d tune variants for class=%s", count, tune.class_)
     rng = random.Random(seed)
     return [vary_tune(tune, profile, seed=rng.randint(0, 10**9)) for _ in range(count)]
 

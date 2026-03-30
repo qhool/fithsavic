@@ -12,6 +12,7 @@ import tomllib
 import wave
 
 from src.core.speech_models import Speaker, VocalMotor, VocalMotorChunk
+from src.logging_utils import get_logger
 from src.speech.backends.base import (
     CHANNEL_NAMES,
     ChunkAudioRenderResult,
@@ -21,6 +22,9 @@ from src.speech.backends.base import (
     evaluate_chunk_channels,
     uniform_sample_times,
 )
+
+
+logger = get_logger(__name__)
 
 
 def _stable_seed(*parts: str) -> int:
@@ -34,21 +38,37 @@ def _stable_seed(*parts: str) -> int:
 
 def _audio_sample_times(duration: float, sample_rate: int) -> tuple[float, ...]:
     if sample_rate <= 0:
+        logger.error("Requested audio sample times with invalid sample_rate=%s", sample_rate)
         raise ValueError("sample_rate must be positive")
     frame_count = max(1, int(round(duration * sample_rate)))
+    logger.debug("Generated %d audio sample times for duration=%s", frame_count, duration)
     return tuple(index / sample_rate for index in range(frame_count))
 
 
 def _read_wav_samples(wav_path: Path) -> tuple[float, ...]:
+    logger.debug("Reading worker WAV output from %s", wav_path)
     with wave.open(str(wav_path), "rb") as handle:
         frame_count = handle.getnframes()
         raw_frames = handle.readframes(frame_count)
         sample_width = handle.getsampwidth()
         if sample_width != 2:
+            logger.error("Unexpected WAV sample width=%d path=%s", sample_width, wav_path)
             raise ValueError(f"expected 16-bit PCM output, got sample width {sample_width}")
     return tuple(
         int.from_bytes(raw_frames[index:index + 2], byteorder="little", signed=True) / 32767.0
         for index in range(0, len(raw_frames), 2)
+    )
+
+
+def _series_summary(values: tuple[float, ...] | list[float]) -> str:
+    if not values:
+        return "empty"
+    return (
+        f"n={len(values)} "
+        f"min={min(values):.6g} "
+        f"max={max(values):.6g} "
+        f"first={values[0]:.6g} "
+        f"last={values[-1]:.6g}"
     )
 
 
@@ -98,6 +118,11 @@ class FenicsxPythonBackend(SpeechBackend):
         super().__init__(time_step=time_step)
         self._python_executable = Path(python_executable) if python_executable is not None else None
         self.acoustic_settings = acoustic_settings or FenicsxAcousticSettings()
+        logger.info(
+            "Initialized FEniCSx backend time_step=%s explicit_python=%s",
+            self.time_step,
+            self._python_executable,
+        )
 
     @property
     def fenicsx_available(self) -> bool:
@@ -117,10 +142,12 @@ class FenicsxPythonBackend(SpeechBackend):
 
     def resolve_python_executable(self) -> Path:
         if self._python_executable is not None:
+            logger.debug("Using explicit FEniCSx python executable %s", self._python_executable)
             return self._python_executable
 
         env_python = os.environ.get("FITHSAVIC_FENICSX_PYTHON")
         if env_python:
+            logger.info("Using FEniCSx python from env var %s", env_python)
             return Path(env_python)
 
         if self.local_config_path.exists():
@@ -131,11 +158,15 @@ class FenicsxPythonBackend(SpeechBackend):
             if isinstance(miniforge_path, str) and isinstance(env_name, str):
                 candidate = Path(miniforge_path) / "envs" / env_name / "bin" / "python"
                 if candidate.exists():
+                    logger.info("Resolved FEniCSx python from local config path=%s", candidate)
                     return candidate
+                logger.warning("Configured FEniCSx python does not exist at %s", candidate)
 
         if self.fenicsx_available:
+            logger.warning("Falling back to current interpreter for FEniCSx backend: %s", sys.executable)
             return Path(sys.executable)
 
+        logger.critical("Failed to resolve any FEniCSx Python interpreter")
         raise FileNotFoundError(
             "unable to resolve a FEniCSx Python interpreter; set FITHSAVIC_FENICSX_PYTHON "
             "or configure fithsavic.local.toml"
@@ -143,11 +174,15 @@ class FenicsxPythonBackend(SpeechBackend):
 
     def _speaker_schema(self, vocal_motor: VocalMotor, speaker_id: str) -> dict[str, object] | None:
         if vocal_motor.speakers is None or not isinstance(vocal_motor.speakers, dict):
+            logger.debug("No inline speaker schema available for speaker=%s", speaker_id)
             return None
         speaker = vocal_motor.speakers.get(speaker_id)
         if not isinstance(speaker, Speaker):
+            logger.warning("Speaker metadata missing or unresolved for speaker=%s", speaker_id)
             return None
-        return speaker.to_schema().model_dump(mode="json", by_alias=True, exclude_none=True)
+        schema = speaker.to_schema().model_dump(mode="json", by_alias=True, exclude_none=True)
+        logger.debug("Serialized speaker metadata for speaker=%s keys=%s", speaker_id, sorted(schema.keys()))
+        return schema
 
     def render_chunk(
         self,
@@ -156,6 +191,12 @@ class FenicsxPythonBackend(SpeechBackend):
         *,
         sample_times: tuple[float, ...] | None = None,
     ) -> ChunkRenderResult:
+        logger.info(
+            "Rendering chunk control tables chunk=%s speaker=%s sample_times=%s",
+            chunk.id,
+            chunk.speaker,
+            "provided" if sample_times is not None else "auto",
+        )
         local_times = sample_times or uniform_sample_times(chunk.duration, self.time_step)
         channels = evaluate_chunk_channels(vocal_motor, chunk, local_times)
         clacks = tuple(
@@ -193,6 +234,13 @@ class FenicsxPythonBackend(SpeechBackend):
             },
             clack_events=clacks,
         )
+        logger.debug(
+            "Built driver tables for chunk=%s source_terms=%d tract_controls=%d clacks=%d",
+            chunk.id,
+            len(driver_tables.source_terms),
+            len(driver_tables.tract_controls),
+            len(driver_tables.clack_events),
+        )
 
         python_executable: str | None
         try:
@@ -226,9 +274,22 @@ class FenicsxPythonBackend(SpeechBackend):
         output_wav_path: str | Path | None = None,
     ) -> ChunkAudioRenderResult:
         if sample_rate <= 0:
+            logger.error("Invalid audio sample rate=%s for chunk=%s", sample_rate, chunk.id)
             raise ValueError("sample_rate must be positive")
 
+        logger.info(
+            "Rendering FEniCSx chunk audio chunk=%s speaker=%s duration=%s sample_rate=%d",
+            chunk.id,
+            chunk.speaker,
+            chunk.duration,
+            sample_rate,
+        )
         sample_times = _audio_sample_times(chunk.duration, sample_rate)
+        logger.debug(
+            "Generated audio-rate sample times for chunk=%s count=%d",
+            chunk.id,
+            len(sample_times),
+        )
         channels = evaluate_chunk_channels(vocal_motor, chunk, sample_times)
         clacks = tuple(
             ClackRenderEvent(
@@ -240,6 +301,14 @@ class FenicsxPythonBackend(SpeechBackend):
             )
             for clack in chunk.channels.jaw.clacks
         )
+        logger.debug("Collected %d clack events for chunk=%s", len(clacks), chunk.id)
+        for channel_name in CHANNEL_NAMES:
+            logger.debug(
+                "Chunk=%s sampled control channel=%s %s",
+                chunk.id,
+                channel_name,
+                _series_summary(channels[channel_name]),
+            )
         payload = {
             "speaker_id": chunk.speaker,
             "chunk_id": chunk.id,
@@ -257,6 +326,17 @@ class FenicsxPythonBackend(SpeechBackend):
                 for clack in clacks
             ],
         }
+        logger.info(
+            "Assembled FEniCSx control payload chunk=%s channels=%d clacks=%d",
+            chunk.id,
+            len(payload["channels"]),
+            len(payload["clacks"]),
+        )
+        logger.debug(
+            "Payload settings for chunk=%s: %s",
+            chunk.id,
+            payload["settings"],
+        )
 
         python_executable = self.resolve_python_executable()
         diagnostics: dict[str, object]
@@ -265,7 +345,9 @@ class FenicsxPythonBackend(SpeechBackend):
             input_path = tmp_path / "chunk.json"
             wav_path = Path(output_wav_path) if output_wav_path is not None else tmp_path / "chunk.wav"
             diagnostics_path = tmp_path / "diagnostics.json"
+            logger.debug("Writing FEniCSx worker payload to %s", input_path)
             input_path.write_text(json.dumps(payload), encoding="utf-8")
+            logger.info("Launching FEniCSx worker chunk=%s python=%s", chunk.id, python_executable)
             result = subprocess.run(
                 [
                     str(python_executable),
@@ -279,13 +361,27 @@ class FenicsxPythonBackend(SpeechBackend):
                 text=True,
             )
             if result.returncode != 0:
+                logger.critical(
+                    "FEniCSx worker failed chunk=%s returncode=%d stderr=%s",
+                    chunk.id,
+                    result.returncode,
+                    result.stderr.strip() or result.stdout.strip(),
+                )
                 raise RuntimeError(
                     "fenicsx worker failed with exit code "
                     f"{result.returncode}: {result.stderr.strip() or result.stdout.strip()}"
                 )
+            logger.debug("Reading FEniCSx diagnostics from %s", diagnostics_path)
             diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+            logger.debug("Worker diagnostics chunk=%s metrics=%s", chunk.id, diagnostics.get("metrics", {}))
             samples = _read_wav_samples(wav_path)
 
+        logger.info(
+            "Completed FEniCSx chunk audio render chunk=%s samples=%d",
+            chunk.id,
+            len(samples),
+        )
+        logger.debug("Rendered chunk audio summary chunk=%s %s", chunk.id, _series_summary(samples))
         return ChunkAudioRenderResult(
             backend_name=self.name,
             speaker_id=chunk.speaker,

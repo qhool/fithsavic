@@ -235,10 +235,9 @@ def _expression_refs(context: ExpressionContext, chunk) -> dict[ExpressionChanne
     refs: dict[ExpressionChannel, Signal] = {}
     for expression in chunk.expression:
         signal_name = _signal_name(chunk.id, f"expr_{expression.channel}")
-        refs[ExpressionChannel(expression.channel)] = context.add_signal(
-            signal_name,
-            expression.signal.copy(),
-        )
+        runtime_signal = expression.signal.copy()
+        context.add_signal(signal_name, runtime_signal.copy())
+        refs[ExpressionChannel(expression.channel)] = runtime_signal
     return refs
 
 
@@ -257,42 +256,41 @@ def _note_refs(
         medial_name = _signal_name(chunk.id, f"{side}_medial")
         lateral_name = _signal_name(chunk.id, f"{side}_lateral")
 
-        refs[f"{side}_gate"] = context.add_signal(
-            gate_name,
-            _piecewise_from_notes(
-                notes,
-                chunk.duration,
-                active_value_for_note=lambda note: 1.0,
-                inactive_value=0.0,
-            ),
+        gate_signal = _piecewise_from_notes(
+            notes,
+            chunk.duration,
+            active_value_for_note=lambda note: 1.0,
+            inactive_value=0.0,
         )
-        refs[f"{side}_tension"] = context.add_signal(
-            tension_name,
-            _piecewise_from_notes(
-                notes,
-                chunk.duration,
-                active_value_for_note=lambda note, mapping=tension_mapping: _mapping_value(mapping, note),
-                inactive_value=tension_mapping.offset,
-            ),
+        context.add_signal(gate_name, gate_signal.copy())
+        refs[f"{side}_gate"] = gate_signal
+
+        tension_signal = _piecewise_from_notes(
+            notes,
+            chunk.duration,
+            active_value_for_note=lambda note, mapping=tension_mapping: _mapping_value(mapping, note),
+            inactive_value=tension_mapping.offset,
         )
-        refs[f"{side}_medial"] = context.add_signal(
-            medial_name,
-            _piecewise_from_notes(
-                notes,
-                chunk.duration,
-                active_value_for_note=lambda note, mapping=medial_mapping: _mapping_value(mapping, note),
-                inactive_value=max(0.0, medial_mapping.offset * 0.25),
-            ),
+        context.add_signal(tension_name, tension_signal.copy())
+        refs[f"{side}_tension"] = tension_signal
+
+        medial_signal = _piecewise_from_notes(
+            notes,
+            chunk.duration,
+            active_value_for_note=lambda note, mapping=medial_mapping: _mapping_value(mapping, note),
+            inactive_value=max(0.0, medial_mapping.offset * 0.25),
         )
-        refs[f"{side}_lateral"] = context.add_signal(
-            lateral_name,
-            _piecewise_from_notes(
-                notes,
-                chunk.duration,
-                active_value_for_note=lambda note, mapping=lateral_mapping: _mapping_value(mapping, note),
-                inactive_value=min(1.0, max(0.05, lateral_mapping.offset + 0.15)),
-            ),
+        context.add_signal(medial_name, medial_signal.copy())
+        refs[f"{side}_medial"] = medial_signal
+
+        lateral_signal = _piecewise_from_notes(
+            notes,
+            chunk.duration,
+            active_value_for_note=lambda note, mapping=lateral_mapping: _mapping_value(mapping, note),
+            inactive_value=min(1.0, max(0.05, lateral_mapping.offset + 0.15)),
         )
+        context.add_signal(lateral_name, lateral_signal.copy())
+        refs[f"{side}_lateral"] = lateral_signal
     return refs
 
 

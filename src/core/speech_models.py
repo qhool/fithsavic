@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
+import time
 from typing import Callable
 
 import sympy as sp
 from sympy.parsing.sympy_parser import parse_expr
 
+from src.logging_utils import get_logger
 from src.schemas.common import (
     ChunkMetadataData,
     ChunkProvenanceData,
@@ -110,6 +113,9 @@ SpeakerFileRef = SpeakerDefinitionsFileRefData
 
 VocalMotorClackEvent = VocalMotorClackEventData
 Meta = MetaData
+
+
+logger = get_logger(__name__)
 
 
 class WidthClass(IntEnum):
@@ -406,11 +412,129 @@ class Signal:
         upper = sp.Float(float(maximum))
         return self.apply(lambda expr: sp.Min(upper, sp.Max(lower, expr)))
 
+    def to_sympy(
+        self,
+        _context: ExpressionContext | ExpressionContextData | None = None,
+        *,
+        end: float | None = None,
+    ) -> sp.Expr:
+        if _context is None:
+            if self.segments is None:
+                if self.expr is None:
+                    raise ValueError("symbolic signal has no expression")
+                return self.expr
+
+            branches: list[tuple[sp.Expr, sp.Expr | bool]] = []
+            for index, (start, expr) in enumerate(self.segments):
+                next_start = self.segments[index + 1][0] if index + 1 < len(self.segments) else None
+                lower_bound = TIME_SYMBOL >= sp.Float(float(start))
+                if next_start is not None:
+                    condition = sp.And(lower_bound, TIME_SYMBOL < sp.Float(float(next_start)))
+                elif end is not None:
+                    condition = sp.And(lower_bound, TIME_SYMBOL < sp.Float(float(end)))
+                else:
+                    condition = lower_bound
+                branches.append((expr, condition))
+            branches.append((sp.nan, True))
+            return sp.piecewise_fold(sp.Piecewise(*branches))
+
+        context_schema = _context.to_schema() if isinstance(_context, ExpressionContext) else _context
+        return self.to_schema().to_sympy(context_schema, end=end)
+
+    def compile_evaluator(
+        self,
+        _context: ExpressionContext | ExpressionContextData | None = None,
+        *,
+        end: float | None = None,
+    ) -> Callable[[float], float]:
+        context_schema = _context.to_schema() if isinstance(_context, ExpressionContext) else _context
+        compile_started_at = time.monotonic()
+
+        if self.segments is not None:
+            starts = [float(start) for start, _ in self.segments]
+            compiled_segments = [
+                self._compile_scalar_expr(expr, context_schema=context_schema, end=end)
+                for _, expr in self.segments
+            ]
+            logger.debug(
+                "Compiled piecewise evaluator in %.3fs segments=%d",
+                time.monotonic() - compile_started_at,
+                len(compiled_segments),
+            )
+
+            def evaluate_piecewise(t: float) -> float:
+                local_t = float(t)
+                index = bisect_right(starts, local_t) - 1
+                if index < 0:
+                    index = 0
+                if index >= len(compiled_segments):
+                    index = len(compiled_segments) - 1
+                return compiled_segments[index](local_t)
+
+            return evaluate_piecewise
+
+        compiled_scalar = self._compile_scalar_expr(
+            self.expr,
+            context_schema=context_schema,
+            end=end,
+        )
+        logger.debug(
+            "Compiled scalar evaluator in %.3fs expr=%s",
+            time.monotonic() - compile_started_at,
+            sp.sstr(self.expr) if self.expr is not None else "<none>",
+        )
+        return compiled_scalar
+
+    def _compile_scalar_expr(
+        self,
+        expr: sp.Expr | None,
+        *,
+        context_schema: ExpressionContextData | None,
+        end: float | None,
+    ) -> Callable[[float], float]:
+        if expr is None:
+            raise ValueError("symbolic signal has no expression")
+
+        free_symbols = set(expr.free_symbols)
+        unresolved = {symbol.name for symbol in free_symbols if symbol != TIME_SYMBOL}
+        if unresolved:
+            if context_schema is None:
+                raise ValueError(
+                    f"cannot compile expression with unresolved symbols without context: {sorted(unresolved)}"
+                )
+            print("BEGIN SIGNAL.to_sympy()", flush=True)
+            expr = self.to_sympy(context_schema, end=end)
+            print("END SIGNAL.to_sympy()", flush=True)
+
+        simplified = sp.simplify(expr)
+        if not simplified.free_symbols:
+            value = float(sp.N(simplified))
+            return lambda t, constant=value: constant
+
+        expr_text = sp.sstr(simplified)
+        print(f"COMPILING SYMPY EXPRESSION: {expr_text}", flush=True)
+        logger.debug("Compiling SymPy evaluator expression=%s", expr_text)
+        compiled = sp.lambdify(
+            TIME_SYMBOL,
+            simplified,
+            modules=[
+                {"Min": min, "Max": max, "Abs": abs},
+                "math",
+                "sympy",
+            ],
+        )
+
+        def evaluate_compiled(t: float) -> float:
+            realized = compiled(float(t))
+            return float(realized)
+
+        return evaluate_compiled
+
     def evaluate(self, _context: ExpressionContext | ExpressionContextData | None = None, *, t: float) -> float:
         if _context is not None:
-            context_schema = _context.to_schema() if isinstance(_context, ExpressionContext) else _context
-            return self.to_schema().evaluate(context_schema, t=t)
-        expr = self._expr_at(t)
+            expr = self.to_sympy(_context)
+        else:
+            expr = self._expr_at(t)
         realized = sp.N(expr.subs(TIME_SYMBOL, sp.Float(float(t))))
         return float(realized)
 
