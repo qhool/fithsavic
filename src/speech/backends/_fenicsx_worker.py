@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import random
+import sys
+import wave
+
+import numpy as np
+from dolfinx import fem, mesh
+from mpi4py import MPI
+import ufl
+
+
+def _sigmoid(values: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-values))
+
+
+def _colored_noise(length: int, amplitudes: np.ndarray, seed: int) -> np.ndarray:
+    rng = random.Random(seed)
+    white = np.array([rng.uniform(-1.0, 1.0) for _ in range(length)], dtype=np.float64)
+    filtered = np.zeros(length, dtype=np.float64)
+    state = 0.0
+    for index, value in enumerate(white):
+        state = 0.82 * state + 0.18 * value
+        filtered[index] = value - state
+    return filtered * amplitudes
+
+
+def _build_clack_signal(
+    length: int,
+    sample_rate: int,
+    clacks: list[dict[str, float]],
+    hardness_scale: float,
+) -> np.ndarray:
+    signal = np.zeros(length, dtype=np.float64)
+    partials = (
+        (900.0, 0.010, 0.60),
+        (1800.0, 0.016, 0.32),
+        (3200.0, 0.008, 0.18),
+    )
+    for clack in clacks:
+        closure = float(clack["closure_drive"]) * hardness_scale
+        start_index = max(0, min(length - 1, int(round(float(clack["local_t"]) * sample_rate))))
+        for frequency_hz, decay_s, weight in partials:
+            tail_length = max(1, int(round(5.0 * decay_s * sample_rate)))
+            for offset in range(tail_length):
+                target = start_index + offset
+                if target >= length:
+                    break
+                tau = offset / sample_rate
+                signal[target] += (
+                    closure
+                    * weight
+                    * math.exp(-tau / decay_s)
+                    * math.sin(2.0 * math.pi * frequency_hz * tau)
+                )
+    return signal
+
+
+def _speaker_scales(payload: dict[str, object]) -> tuple[float, float]:
+    speaker = payload.get("speaker")
+    if not isinstance(speaker, dict):
+        return 1.0, 1.0
+    whistle = speaker.get("whistle_timbre")
+    clack_profile = speaker.get("clack_profile")
+    whistle_gain = 1.0
+    hardness = 1.0
+    if isinstance(whistle, dict):
+        vibrato_cents = float(whistle.get("vibrato_cents") or 0.0)
+        whistle_gain += min(0.25, max(0.0, vibrato_cents) / 400.0)
+    if isinstance(clack_profile, dict):
+        hard = clack_profile.get("hard")
+        if isinstance(hard, dict):
+            hardness = float(hard.get("hardness_scale") or 1.0)
+    return whistle_gain, hardness
+
+
+def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[str, float]]:
+    sample_rate = int(payload["sample_rate"])
+    channels = {
+        name: np.array(series, dtype=np.float64)
+        for name, series in payload["channels"].items()
+    }
+    length = len(next(iter(channels.values())))
+    dt = 1.0 / sample_rate
+
+    whistle_gain, clack_hardness = _speaker_scales(payload)
+
+    pressure_norm = np.clip(
+        0.95 * channels["respiration.air_sac_pressure_drive"]
+        + 0.65 * channels["respiration.expiratory_drive"]
+        - 0.55 * channels["respiration.inspiratory_brake"],
+        0.0,
+        1.5,
+    )
+
+    gates = []
+    phases = []
+    tone = np.zeros(length, dtype=np.float64)
+    tone_diagnostics: dict[str, float] = {}
+
+    for side_name, tension_name, adduction_name, abduction_name, reference_hz in (
+        (
+            "left",
+            "syrinx_left.labial_tension",
+            "syrinx_left.medial_adduction",
+            "syrinx_left.lateral_abduction",
+            900.0,
+        ),
+        (
+            "right",
+            "syrinx_right.labial_tension",
+            "syrinx_right.medial_adduction",
+            "syrinx_right.lateral_abduction",
+            1180.0,
+        ),
+    ):
+        gate = _sigmoid(
+            5.2 * channels[adduction_name]
+            - 4.0 * channels[abduction_name]
+            + 1.8 * pressure_norm
+            - 2.6
+        )
+        frequency = reference_hz * np.exp(0.85 * (channels[tension_name] - 0.5))
+        phase = np.cumsum(2.0 * math.pi * frequency * dt)
+        amplitude = whistle_gain * 0.35 * pressure_norm * gate
+        tone += amplitude * np.sin(phase)
+        gates.append(gate)
+        phases.append(phase)
+        tone_diagnostics[f"{side_name}_mean_hz"] = float(np.mean(frequency))
+        tone_diagnostics[f"{side_name}_max_gate"] = float(np.max(gate))
+
+    mean_abduction = 0.5 * (
+        channels["syrinx_left.lateral_abduction"] + channels["syrinx_right.lateral_abduction"]
+    )
+    noise_gate = _sigmoid(
+        3.4 * mean_abduction
+        + 2.4 * channels["upper_tract.laryngeal_aperture"]
+        + 1.0 * pressure_norm
+        - 2.4
+    )
+    noise_amplitude = 0.18 * pressure_norm * noise_gate
+    noise = _colored_noise(length, noise_amplitude, seed=int(payload["seed"]))
+
+    clacks = payload.get("clacks", [])
+    if not isinstance(clacks, list):
+        raise ValueError("clacks must be a list")
+    clack_signal = _build_clack_signal(length, sample_rate, clacks, clack_hardness)
+
+    source = tone + noise + clack_signal
+    return source, {
+        "pressure_mean": float(np.mean(pressure_norm)),
+        "pressure_peak": float(np.max(pressure_norm)),
+        "noise_peak": float(np.max(np.abs(noise))),
+        "clack_peak": float(np.max(np.abs(clack_signal))) if len(clack_signal) else 0.0,
+        **tone_diagnostics,
+    }
+
+
+def _assemble_matrices(num_cells: int, tract_length_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    domain = mesh.create_interval(MPI.COMM_SELF, num_cells, [0.0, tract_length_m])
+    space = fem.functionspace(domain, ("Lagrange", 1))
+    trial = ufl.TrialFunction(space)
+    test = ufl.TestFunction(space)
+
+    mass = fem.petsc.assemble_matrix(fem.form(trial * test * ufl.dx))
+    mass.assemble()
+    stiffness = fem.petsc.assemble_matrix(fem.form(ufl.inner(ufl.grad(trial), ufl.grad(test)) * ufl.dx))
+    stiffness.assemble()
+
+    mass_dense = mass.convert("dense")
+    stiffness_dense = stiffness.convert("dense")
+    dof_x = space.tabulate_dof_coordinates()[:, 0].copy()
+    return mass_dense.getDenseArray().copy(), stiffness_dense.getDenseArray().copy(), dof_x
+
+
+def _simulate_pressure(payload: dict[str, object]) -> tuple[np.ndarray, dict[str, float]]:
+    settings = payload["settings"]
+    sample_rate = int(payload["sample_rate"])
+    dt = 1.0 / sample_rate
+    source, source_metrics = _build_source_signal(payload)
+
+    tract_length_m = float(settings["tract_length_m"])
+    num_cells = int(settings["num_cells"])
+    wave_speed = float(settings["wave_speed_m_per_s"])
+    damping_base = float(settings["base_damping"])
+    damping_aperture = float(settings["aperture_damping_scale"])
+    damping_constriction = float(settings["constriction_damping_scale"])
+    source_position_ratio = float(settings["source_position_ratio"])
+    readout_position_ratio = float(settings["readout_position_ratio"])
+    source_gain = float(settings["source_gain"])
+
+    mass, stiffness, dof_x = _assemble_matrices(num_cells, tract_length_m)
+    aperture = np.array(payload["channels"]["upper_tract.laryngeal_aperture"], dtype=np.float64)
+    tongue_series = np.mean(
+        np.stack(
+            [
+                np.array(payload["channels"][name], dtype=np.float64)
+                for name in (
+                    "tongue.protraction",
+                    "tongue.retraction",
+                    "tongue.elevation",
+                    "tongue.depression",
+                    "tongue.arching",
+                    "tongue.tip_constriction",
+                )
+            ]
+        ),
+        axis=0,
+    )
+    jaw_series = np.array(payload["channels"]["jaw.position"], dtype=np.float64)
+    mean_aperture = float(np.mean(aperture))
+    mean_constriction = float(np.mean(0.45 * tongue_series + 0.55 * (1.0 - jaw_series)))
+    damping = damping_base + damping_aperture * (1.0 - mean_aperture) + damping_constriction * mean_constriction
+
+    source_center = tract_length_m * source_position_ratio
+    readout_center = tract_length_m * readout_position_ratio
+    source_width = max(tract_length_m / max(8.0, num_cells / 2.0), tract_length_m * 0.04)
+    readout_width = max(tract_length_m / max(8.0, num_cells / 3.0), tract_length_m * 0.03)
+    source_shape = np.exp(-((dof_x - source_center) / source_width) ** 2)
+    readout_shape = np.exp(-((dof_x - readout_center) / readout_width) ** 2)
+    source_vector = source_gain * (mass @ source_shape)
+    readout_shape /= max(np.sum(readout_shape), 1e-9)
+
+    system = (mass / (dt * dt)) + (damping * mass / dt) + (wave_speed * wave_speed * stiffness)
+    system_inv = np.linalg.inv(system)
+
+    previous = np.zeros(len(dof_x), dtype=np.float64)
+    current = np.zeros(len(dof_x), dtype=np.float64)
+    output = np.zeros(len(source), dtype=np.float64)
+
+    alpha = (2.0 * mass / (dt * dt)) + (damping * mass / dt)
+    beta = -(mass / (dt * dt))
+    for index, source_sample in enumerate(source):
+        rhs = alpha @ current + beta @ previous + source_sample * source_vector
+        upcoming = system_inv @ rhs
+        output[index] = float(readout_shape @ upcoming)
+        previous = current
+        current = upcoming
+
+    peak = float(np.max(np.abs(output))) if len(output) else 0.0
+    if peak > 1e-9:
+        output = 0.85 * output / peak
+
+    return output, {
+        "damping": damping,
+        "tract_length_m": tract_length_m,
+        "num_cells": float(num_cells),
+        "wave_speed_m_per_s": wave_speed,
+        "source_position_m": source_center,
+        "readout_position_m": readout_center,
+        "output_peak_before_norm": peak,
+        **source_metrics,
+    }
+
+
+def _write_wav(path: Path, samples: np.ndarray, sample_rate: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pcm = bytearray()
+    for sample in samples:
+        encoded = int(round(max(-1.0, min(1.0, float(sample))) * 32767.0))
+        pcm.extend(encoded.to_bytes(2, byteorder="little", signed=True))
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(bytes(pcm))
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 4:
+        raise SystemExit("usage: _fenicsx_worker.py <input.json> <output.wav> <diagnostics.json>")
+
+    input_path = Path(argv[1])
+    output_wav_path = Path(argv[2])
+    diagnostics_path = Path(argv[3])
+
+    payload = json.loads(input_path.read_text(encoding="utf-8"))
+    samples, metrics = _simulate_pressure(payload)
+    _write_wav(output_wav_path, samples, int(payload["sample_rate"]))
+    diagnostics_path.write_text(
+        json.dumps(
+            {
+                "sample_rate": int(payload["sample_rate"]),
+                "sample_count": int(len(samples)),
+                "duration_s": float(len(samples) / int(payload["sample_rate"])),
+                "metrics": metrics,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

@@ -1,0 +1,140 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import wave
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from src.core.speech_models import VocalMotor
+from src.schemas.vocal_motor import VocalMotorControlData
+from src.speech.backends import FenicsxPythonBackend
+from src.speech.backends.base import CHANNEL_NAMES
+
+
+FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures"
+
+
+def _load_fixture(name: str) -> dict:
+    return json.loads((FIXTURES_DIR / name).read_text(encoding="utf-8"))
+
+
+def _load_vocal_motor_fixture() -> VocalMotor:
+    payload = VocalMotorControlData.model_validate(_load_fixture("vocal_motor_control_example.json"))
+    return VocalMotor.from_schema(payload)
+
+
+def test_fenicsx_backend_render_chunk_samples_control_channels():
+    backend = FenicsxPythonBackend(time_step=0.1)
+    control = _load_vocal_motor_fixture()
+    chunk = control.chunks[0]
+
+    rendered = backend.render_chunk(control, chunk)
+
+    assert rendered.backend_name == "fenicsx-python"
+    assert rendered.chunk_id == chunk.id
+    assert rendered.speaker_id == chunk.speaker
+    assert rendered.sample_times[0] == 0.0
+    assert rendered.sample_times[-1] == chunk.duration
+    assert set(rendered.channels.keys()) >= {
+        "respiration.air_sac_pressure_drive",
+        "syrinx_left.labial_tension",
+        "upper_tract.laryngeal_aperture",
+        "jaw.position",
+        "jaw.clack_drive",
+    }
+    assert len(rendered.channels["jaw.position"]) == len(rendered.sample_times)
+    driver_tables = rendered.extra["driver_tables"]
+    assert "respiration.air_sac_pressure_drive" in driver_tables.source_terms
+    assert "upper_tract.laryngeal_aperture" in driver_tables.tract_controls
+
+
+def test_fenicsx_backend_render_speaker_aggregates_absolute_timeline():
+    backend = FenicsxPythonBackend(time_step=0.1)
+    control = _load_vocal_motor_fixture()
+
+    rendered = backend.render_speaker(control, "S1")
+
+    assert rendered.backend_name == "fenicsx-python"
+    assert rendered.speaker_id == "S1"
+    assert rendered.sample_times[0] == 0.0
+    assert rendered.sample_times[-1] == control.chunks[0].start + control.chunks[0].duration
+    assert len(rendered.channels["respiration.air_sac_pressure_drive"]) == len(rendered.sample_times)
+    assert rendered.clacks
+    assert rendered.clacks[0].absolute_t == control.chunks[0].start + control.chunks[0].channels.jaw.clacks[0].t
+
+
+def test_fenicsx_backend_render_document_returns_per_speaker_results():
+    backend = FenicsxPythonBackend(time_step=0.05)
+    control = _load_vocal_motor_fixture()
+
+    rendered = backend.render_document(control)
+
+    assert rendered.backend_name == "fenicsx-python"
+    assert set(rendered.speakers.keys()) == {"S1"}
+    assert rendered.speakers["S1"].channels["jaw.clack_drive"]
+
+
+def test_fenicsx_backend_prefers_explicit_env_override(monkeypatch):
+    expected = "/tmp/fenicsx-python"
+    monkeypatch.setenv("FITHSAVIC_FENICSX_PYTHON", expected)
+
+    backend = FenicsxPythonBackend()
+
+    assert backend.resolve_python_executable() == Path(expected)
+
+
+def test_fenicsx_backend_render_chunk_audio_invokes_worker(monkeypatch, tmp_path):
+    backend = FenicsxPythonBackend(python_executable="/tmp/fake-fenicsx-python")
+    control = _load_vocal_motor_fixture()
+    chunk = control.chunks[0]
+    output_wav = tmp_path / "chunk.wav"
+
+    fake_sample_times = (0.0, 0.1, 0.2, 0.3)
+    fake_channels = {
+        channel_name: tuple(float(index) for index in range(len(fake_sample_times)))
+        for channel_name in CHANNEL_NAMES
+    }
+
+    monkeypatch.setattr(
+        "src.speech.backends.fenicsx_python._audio_sample_times",
+        lambda duration, sample_rate: fake_sample_times,
+    )
+    monkeypatch.setattr(
+        "src.speech.backends.fenicsx_python.evaluate_chunk_channels",
+        lambda vocal_motor, current_chunk, sample_times: fake_channels,
+    )
+
+    def _fake_run(cmd, cwd, capture_output, text):
+        assert cmd[0] == "/tmp/fake-fenicsx-python"
+        assert cmd[1].endswith("_fenicsx_worker.py")
+        assert cwd == backend.repo_root
+        input_path = Path(cmd[2])
+        wav_path = Path(cmd[3])
+        diagnostics_path = Path(cmd[4])
+        payload = json.loads(input_path.read_text(encoding="utf-8"))
+        assert payload["sample_rate"] == 8000
+        assert payload["speaker_id"] == "S1"
+        assert payload["channels"]["jaw.position"] == [0.0, 1.0, 2.0, 3.0]
+        wav_path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(wav_path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(8000)
+            handle.writeframes((1000).to_bytes(2, byteorder="little", signed=True) * 32)
+        diagnostics_path.write_text(
+            json.dumps({"sample_rate": 8000, "sample_count": 32, "duration_s": 0.004, "metrics": {}}),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.run", _fake_run)
+
+    rendered = backend.render_chunk_audio(control, chunk, sample_rate=8000, output_wav_path=output_wav)
+
+    assert rendered.backend_name == "fenicsx-python"
+    assert rendered.chunk_id == chunk.id
+    assert rendered.sample_rate == 8000
+    assert rendered.wav_path == output_wav
+    assert len(rendered.samples) == 32
+    assert rendered.extra["diagnostics"]["sample_count"] == 32

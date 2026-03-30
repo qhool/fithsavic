@@ -268,7 +268,7 @@ Work:
   - per-channel control traces
 
 Recommended implementation shape:
-- `src/speech/acoustic_simulator.py`
+- `src/speech/backends/`
 - explicit render settings object
 - offline render entry point returning buffers and optional diagnostics
 
@@ -344,10 +344,8 @@ Exit criteria:
 
 - `src/pipeline/score_to_vocal_motor.py`
   - score-to-motor translation
-- `src/speech/vocal_motor_compiler.py`
-  - symbolic expansion, lowering, compilation, and shared-library generation
-- `src/speech/acoustic_simulator.py`
-  - `dlopen` of compiled controls and audio rendering
+- `src/speech/backends/`
+  - backend interfaces plus backend-specific control lowering and audio rendering
 - `src/cli/firtool.py`
   - orchestration, export flow, and CLI-facing entry points
 - existing schema modules remain the data contracts, with a future shared chunk definition likely living in `src/schemas/common.py`
