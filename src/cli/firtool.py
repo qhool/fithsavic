@@ -6,7 +6,6 @@ import glob
 import os
 from pathlib import Path
 import sys
-import time
 from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +20,7 @@ from src.speech.renderer import (
 )
 from src.speech.backends import FenicsxPythonBackend
 from src.speech.audacity_labels import write_audacity_labels
+from src.cli.progress_display import ProgressDisplay
 from src.core.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
 from src.core.speech_models import SpeakerFileRef, load_score_file
 from src.pipeline.score_generation import generate_score_from_parsed_dialogue
@@ -76,49 +76,6 @@ def _layout_from_metadata(
         columns = int(writing_layout.get("columns", 2))
         return layout_clusters_columns(clusters, columns=columns)
     return layout_glyphs(clusters)
-
-
-class _ProgressDisplay:
-    def __init__(self, label: str, *, stream=None) -> None:
-        self.label = label
-        self.stream = stream or sys.stdout
-        self._isatty = hasattr(self.stream, "isatty") and self.stream.isatty()
-        self._last_render_len = 0
-        self._last_key: tuple[str, str, str] | None = None
-        self._last_emit = 0.0
-        self._active_stage: str | None = None
-
-    def __call__(self, update: ProgressUpdate) -> None:
-        bar_width = 24
-        filled = max(0, min(bar_width, int(round((update.percent / 100.0) * bar_width))))
-        bar = ("#" * filled) + ("-" * (bar_width - filled))
-        detail = f"  {update.detail}" if update.detail else ""
-        line = (
-            f"{self.label:<18} {update.stage:<12} "
-            f"[{bar}] {update.percent:6.1f}%  {update.absolute}{detail}"
-        )
-        key = (update.stage, update.absolute, update.detail)
-        now = time.monotonic()
-        if self._isatty:
-            if self._active_stage != update.stage and self._last_render_len:
-                print(file=self.stream, flush=True)
-                self._last_render_len = 0
-            padded = line.ljust(max(self._last_render_len, len(line)))
-            print(f"\r{padded}", end="", file=self.stream, flush=True)
-            self._last_render_len = len(padded)
-            self._active_stage = update.stage
-        else:
-            if key == self._last_key and (now - self._last_emit) < 0.1 and update.percent < 100.0:
-                return
-            print(line, file=self.stream, flush=True)
-            self._last_emit = now
-            self._last_key = key
-
-    def finish(self) -> None:
-        if self._isatty and self._last_render_len:
-            print(file=self.stream, flush=True)
-            self._last_render_len = 0
-        self._active_stage = None
 
 
 def _score_from_fir(input_path: Path, *, progress_callback: ProgressCallback | None = None):
@@ -479,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
             mp3_quality=args.mp3_quality,
         )
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
-            progress = _ProgressDisplay(input_path.stem)
+            progress = ProgressDisplay(input_path.stem)
             score, clusters, metadata = _score_from_fir(input_path, progress_callback=progress)
             speaker_ref_path = _dialogue_speaker_ref_path(
                 metadata,
@@ -528,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "score":
         out_dir = Path(args.out_dir)
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
-            progress = _ProgressDisplay(input_path.stem)
+            progress = ProgressDisplay(input_path.stem)
             score, clusters, metadata = _score_from_fir(input_path, progress_callback=progress)
             _write_score_json(
                 score,
@@ -550,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         inputs = _resolve_inputs(args.inputs)
         for input_path in inputs:
             speaker_ref_path: str | None = None
-            progress = _ProgressDisplay(input_path.stem.removesuffix(".score.json"))
+            progress = ProgressDisplay(input_path.stem.removesuffix(".score.json"))
             if input_path.suffix.lower() == ".fir":
                 score, _, metadata = _score_from_fir(input_path, progress_callback=progress)
                 speaker_ref_path = _dialogue_speaker_ref_path(

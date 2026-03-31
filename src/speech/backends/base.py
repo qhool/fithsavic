@@ -421,6 +421,7 @@ class SpeechBackend(ABC):
         logger.info("Rendering speaker control timeline for speaker=%s chunks=%d", speaker_id, len(chunks))
         emit_progress(
             progress_callback,
+            task_id=f"render-controls:{speaker_id}",
             stage="render-controls",
             percent=0.0,
             absolute=f"0/{len(chunks)} chunks",
@@ -429,6 +430,7 @@ class SpeechBackend(ABC):
         rendered_chunks = tuple(self._render_chunk_controls(vocal_motor, chunk) for chunk in chunks)
         emit_progress(
             progress_callback,
+            task_id=f"render-controls:{speaker_id}",
             stage="render-controls",
             percent=100.0,
             absolute=f"{len(chunks)}/{len(chunks)} chunks",
@@ -582,6 +584,7 @@ class SpeechBackend(ABC):
         total_speakers = max(1, len(speaker_ids))
         emit_progress(
             progress_callback,
+            task_id="render:document",
             stage="render",
             percent=0.0,
             absolute=f"0/{total_speakers} speakers",
@@ -597,6 +600,7 @@ class SpeechBackend(ABC):
             )
             emit_progress(
                 progress_callback,
+                task_id="render:document",
                 stage="render",
                 percent=(100.0 * index / total_speakers),
                 absolute=f"{index}/{total_speakers} speakers",
@@ -605,15 +609,16 @@ class SpeechBackend(ABC):
         parts_dir = Path(output_parts_dir) if output_parts_dir is not None else None
         if parts_dir is not None:
             parts_dir.mkdir(parents=True, exist_ok=True)
-            emit_progress(
-                progress_callback,
-                stage="write-parts",
-                percent=0.0,
-                absolute=f"0/{total_speakers} speakers",
-                detail="initializing",
-            )
             written_speakers = {}
-            for index, (speaker_id, render) in enumerate(speakers.items(), start=1):
+            for speaker_id, render in speakers.items():
+                emit_progress(
+                    progress_callback,
+                    task_id=f"write-parts:{speaker_id}",
+                    stage="write-parts",
+                    percent=0.0,
+                    absolute="0/1 speaker",
+                    detail=speaker_id,
+                )
                 written_speakers[speaker_id] = self._write_speaker_parts(
                     render,
                     parts_dir=parts_dir,
@@ -621,14 +626,16 @@ class SpeechBackend(ABC):
                 )
                 emit_progress(
                     progress_callback,
+                    task_id=f"write-parts:{speaker_id}",
                     stage="write-parts",
-                    percent=(100.0 * index / total_speakers),
-                    absolute=f"{index}/{total_speakers} speakers",
+                    percent=100.0,
+                    absolute="1/1 speaker",
                     detail=speaker_id,
                 )
             speakers = written_speakers
         emit_progress(
             progress_callback,
+            task_id="mix-document",
             stage="mix-document",
             percent=0.0,
             absolute="0/1 mix",
@@ -641,6 +648,7 @@ class SpeechBackend(ABC):
         )
         emit_progress(
             progress_callback,
+            task_id="mix-document",
             stage="mix-document",
             percent=100.0,
             absolute="1/1 mix",
@@ -650,6 +658,7 @@ class SpeechBackend(ABC):
         if wav_path is not None:
             emit_progress(
                 progress_callback,
+                task_id="write-master",
                 stage="write-master",
                 percent=0.0,
                 absolute="0/1 files",
@@ -658,6 +667,7 @@ class SpeechBackend(ABC):
             _write_wav(samples, sample_rate, wav_path)
             emit_progress(
                 progress_callback,
+                task_id="write-master",
                 stage="write-master",
                 percent=100.0,
                 absolute="1/1 files",

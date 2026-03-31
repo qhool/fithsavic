@@ -429,6 +429,7 @@ class FenicsxPythonBackend(SpeechBackend):
                         if current_progress != last_progress:
                             emit_progress(
                                 progress_callback,
+                                task_id=f"solve-audio:{progress_detail}",
                                 stage="solve-audio",
                                 percent=current_progress[0],
                                 absolute=current_progress[1],
@@ -513,6 +514,7 @@ class FenicsxPythonBackend(SpeechBackend):
         total_chunks = max(1, len(chunks))
         emit_progress(
             progress_callback,
+            task_id=f"assemble-audio:{speaker_id}",
             stage="assemble-audio",
             percent=0.0,
             absolute=f"0/{total_chunks} chunks",
@@ -565,6 +567,7 @@ class FenicsxPythonBackend(SpeechBackend):
             )
             emit_progress(
                 progress_callback,
+                task_id=f"assemble-audio:{speaker_id}",
                 stage="assemble-audio",
                 percent=(100.0 * index / total_chunks),
                 absolute=f"{index}/{total_chunks} chunks",
@@ -591,6 +594,7 @@ class FenicsxPythonBackend(SpeechBackend):
         }
         emit_progress(
             progress_callback,
+            task_id=f"solve-audio:{speaker_id}",
             stage="solve-audio",
             percent=0.0,
             absolute=f"{speaker_id} worker",
@@ -604,6 +608,7 @@ class FenicsxPythonBackend(SpeechBackend):
         )
         emit_progress(
             progress_callback,
+            task_id=f"solve-audio:{speaker_id}",
             stage="solve-audio",
             percent=100.0,
             absolute=f"{speaker_id} worker",
@@ -615,6 +620,7 @@ class FenicsxPythonBackend(SpeechBackend):
         completed_finalize_steps = 0
         emit_progress(
             progress_callback,
+            task_id=f"finalize-audio:{speaker_id}",
             stage="finalize-audio",
             percent=0.0,
             absolute=f"0/{total_finalize_steps} steps",
@@ -650,6 +656,7 @@ class FenicsxPythonBackend(SpeechBackend):
             completed_finalize_steps += 1
             emit_progress(
                 progress_callback,
+                task_id=f"finalize-audio:{speaker_id}",
                 stage="finalize-audio",
                 percent=(100.0 * completed_finalize_steps / total_finalize_steps),
                 absolute=f"{completed_finalize_steps}/{total_finalize_steps} steps",
@@ -661,6 +668,7 @@ class FenicsxPythonBackend(SpeechBackend):
             completed_finalize_steps += 1
             emit_progress(
                 progress_callback,
+                task_id=f"finalize-audio:{speaker_id}",
                 stage="finalize-audio",
                 percent=(100.0 * completed_finalize_steps / total_finalize_steps),
                 absolute=f"{completed_finalize_steps}/{total_finalize_steps} steps",
