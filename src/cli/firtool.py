@@ -86,6 +86,7 @@ class _ProgressDisplay:
         self._last_render_len = 0
         self._last_key: tuple[str, str, str] | None = None
         self._last_emit = 0.0
+        self._active_stage: str | None = None
 
     def __call__(self, update: ProgressUpdate) -> None:
         bar_width = 24
@@ -99,9 +100,13 @@ class _ProgressDisplay:
         key = (update.stage, update.absolute, update.detail)
         now = time.monotonic()
         if self._isatty:
+            if self._active_stage != update.stage and self._last_render_len:
+                print(file=self.stream, flush=True)
+                self._last_render_len = 0
             padded = line.ljust(max(self._last_render_len, len(line)))
             print(f"\r{padded}", end="", file=self.stream, flush=True)
             self._last_render_len = len(padded)
+            self._active_stage = update.stage
         else:
             if key == self._last_key and (now - self._last_emit) < 0.1 and update.percent < 100.0:
                 return
@@ -113,6 +118,7 @@ class _ProgressDisplay:
         if self._isatty and self._last_render_len:
             print(file=self.stream, flush=True)
             self._last_render_len = 0
+        self._active_stage = None
 
 
 def _score_from_fir(input_path: Path, *, progress_callback: ProgressCallback | None = None):

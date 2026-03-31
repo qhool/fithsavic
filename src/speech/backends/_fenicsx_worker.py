@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 import sys
+import time
 import wave
 
 import numpy as np
@@ -28,6 +29,8 @@ except ImportError:
 
 logger = get_logger(__name__)
 TENSION_TO_FREQUENCY_EXPONENT = 2.4
+WORKER_PROGRESS_INTERVAL_S = 0.5
+PROGRESS_PREFIX = "PROGRESS"
 
 
 def _assemble_matrix(form):
@@ -295,7 +298,21 @@ def _assemble_matrices(num_cells: int, tract_length_m: float) -> tuple[np.ndarra
     return mass_dense.getDenseArray().copy(), stiffness_dense.getDenseArray().copy(), dof_x
 
 
-def _simulate_pressure(payload: dict[str, object]) -> tuple[np.ndarray, dict[str, float]]:
+def _emit_progress(
+    *,
+    percent: float,
+    absolute: str,
+    detail: str,
+) -> None:
+    print(
+        f"{PROGRESS_PREFIX}|{max(0.0, min(100.0, float(percent))):.6f}|{absolute}|{detail}",
+        flush=True,
+    )
+
+
+def _simulate_pressure(
+    payload: dict[str, object],
+) -> tuple[np.ndarray, dict[str, float]]:
     logger.info(
         "Worker simulating chunk=%s speaker=%s sample_rate=%s",
         payload.get("chunk_id"),
@@ -358,12 +375,25 @@ def _simulate_pressure(payload: dict[str, object]) -> tuple[np.ndarray, dict[str
 
     alpha = (2.0 * mass / (dt * dt)) + (damping * mass / dt)
     beta = -(mass / (dt * dt))
+    total_steps = max(1, len(source))
+    started_at = time.monotonic()
+    next_progress_at = started_at + WORKER_PROGRESS_INTERVAL_S
     for index, source_sample in enumerate(source):
         rhs = alpha @ current + beta @ previous + source_sample * source_vector
         upcoming = system_inv @ rhs
         output[index] = float(readout_shape @ upcoming)
         previous = current
         current = upcoming
+        now = time.monotonic()
+        if now >= next_progress_at:
+            completed = index + 1
+            _emit_progress(
+                percent=(100.0 * completed / total_steps),
+                absolute=f"{completed}/{total_steps} steps",
+                detail="solving",
+            )
+            while now >= next_progress_at:
+                next_progress_at += WORKER_PROGRESS_INTERVAL_S
 
     raw_peak = float(np.max(np.abs(output))) if len(output) else 0.0
     radiated = radiated_audio_from_pressure(output, sample_rate)
@@ -407,7 +437,9 @@ def main(argv: list[str]) -> int:
 
     payload = json.loads(input_path.read_text(encoding="utf-8"))
     logger.debug("Worker loaded payload from %s", input_path)
+    _emit_progress(percent=0.0, absolute="0/0 steps", detail="initializing")
     samples, metrics = _simulate_pressure(payload)
+    _emit_progress(percent=100.0, absolute=f"{len(samples)}/{len(samples)} steps", detail="completed")
     _write_wav(output_wav_path, samples, int(payload["sample_rate"]))
     diagnostics_path.write_text(
         json.dumps(

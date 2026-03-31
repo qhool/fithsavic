@@ -146,14 +146,23 @@ def test_firtool_render_uses_fenicsx_backend_by_default(monkeypatch, tmp_path: P
             assert vocal_motor.chunks
             assert keep_chunk_wavs is False
             if progress_callback is not None:
-                progress_callback(
-                    firtool_module.ProgressUpdate(
-                        stage="render",
-                        percent=100.0,
-                        absolute="1/1 speakers",
-                        detail="S1",
+                for stage, percent, absolute, detail in (
+                    ("render", 100.0, "1/1 speakers", "S1"),
+                    ("assemble-audio", 100.0, "1/1 chunks", "S1 u1"),
+                    ("solve-audio", 100.0, "S1 worker", "completed"),
+                    ("finalize-audio", 100.0, "1/1 steps", "S1 speaker wav"),
+                    ("write-parts", 100.0, "1/1 speakers", "S1"),
+                    ("mix-document", 100.0, "1/1 mix", "combined"),
+                    ("write-master", 100.0, "1/1 files", "tiny.wav"),
+                ):
+                    progress_callback(
+                        firtool_module.ProgressUpdate(
+                            stage=stage,
+                            percent=percent,
+                            absolute=absolute,
+                            detail=detail,
+                        )
                     )
-                )
             if output_wav_path is not None:
                 _write_silent_wav(Path(output_wav_path))
             speaker_wav_path = None
@@ -182,6 +191,9 @@ def test_firtool_render_uses_fenicsx_backend_by_default(monkeypatch, tmp_path: P
     assert "score" in output_text
     assert "vocal-motor" in output_text
     assert "render" in output_text
+    assert "assemble-audio" in output_text
+    assert "solve-audio" in output_text
+    assert "finalize-audio" in output_text
     expected = [
         out_dir / "tiny.score.json",
         out_dir / "tiny.vocal_motor.json",

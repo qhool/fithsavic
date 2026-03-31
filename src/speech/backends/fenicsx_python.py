@@ -5,9 +5,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 import wave
 
@@ -28,6 +31,7 @@ from src.speech.backends.base import (
 
 
 logger = get_logger(__name__)
+WORKER_PROGRESS_PREFIX = "PROGRESS"
 
 
 def _stable_seed(*parts: str) -> int:
@@ -351,6 +355,8 @@ class FenicsxPythonBackend(SpeechBackend):
         *,
         payload: dict[str, object],
         output_wav_path: str | Path | None = None,
+        progress_callback: ProgressCallback | None = None,
+        progress_detail: str = "worker",
     ) -> tuple[tuple[float, ...], dict[str, object], Path | None]:
         python_executable = self.resolve_python_executable()
         diagnostics: dict[str, object]
@@ -366,7 +372,7 @@ class FenicsxPythonBackend(SpeechBackend):
                 payload["chunk_id"],
                 python_executable,
             )
-            result = subprocess.run(
+            process = subprocess.Popen(
                 [
                     str(python_executable),
                     str(self.worker_script_path),
@@ -376,19 +382,89 @@ class FenicsxPythonBackend(SpeechBackend):
                 ],
                 cwd=self.repo_root,
                 env=self._worker_environment(),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
+                bufsize=1,
             )
-            if result.returncode != 0:
+            stdout_queue: queue.Queue[str] = queue.Queue()
+            stderr_queue: queue.Queue[str] = queue.Queue()
+
+            def _pump_stream(stream, output_queue: queue.Queue[str]) -> None:
+                if stream is None:
+                    return
+                for line in stream:
+                    output_queue.put(line)
+
+            stdout_thread = threading.Thread(
+                target=_pump_stream,
+                args=(process.stdout, stdout_queue),
+                daemon=True,
+            )
+            stderr_thread = threading.Thread(
+                target=_pump_stream,
+                args=(process.stderr, stderr_queue),
+                daemon=True,
+            )
+            stdout_thread.start()
+            stderr_thread.start()
+
+            last_progress: tuple[float, str, str] | None = None
+            stdout_lines: list[str] = []
+            stderr_lines: list[str] = []
+
+            def _drain_worker_streams() -> None:
+                nonlocal last_progress
+                while True:
+                    try:
+                        line = stdout_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    if stripped.startswith(f"{WORKER_PROGRESS_PREFIX}|"):
+                        _, percent_text, absolute, detail = stripped.split("|", 3)
+                        current_progress = (float(percent_text), absolute, detail)
+                        if current_progress != last_progress:
+                            emit_progress(
+                                progress_callback,
+                                stage="solve-audio",
+                                percent=current_progress[0],
+                                absolute=current_progress[1],
+                                detail=f"{progress_detail} {current_progress[2]}".strip(),
+                            )
+                            last_progress = current_progress
+                    else:
+                        stdout_lines.append(stripped)
+                while True:
+                    try:
+                        line = stderr_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    stripped = line.strip()
+                    if stripped:
+                        stderr_lines.append(stripped)
+
+            while True:
+                _drain_worker_streams()
+                if process.poll() is not None:
+                    break
+                time.sleep(0.1)
+            stdout_thread.join(timeout=1.0)
+            stderr_thread.join(timeout=1.0)
+            _drain_worker_streams()
+            if process.returncode != 0:
                 logger.critical(
                     "FEniCSx worker failed chunk=%s returncode=%d stderr=%s",
                     payload["chunk_id"],
-                    result.returncode,
-                    result.stderr.strip() or result.stdout.strip(),
+                    process.returncode,
+                    "\n".join(stderr_lines).strip() or "\n".join(stdout_lines).strip(),
                 )
                 raise RuntimeError(
                     "fenicsx worker failed with exit code "
-                    f"{result.returncode}: {result.stderr.strip() or result.stdout.strip()}"
+                    f"{process.returncode}: "
+                    f"{'\n'.join(stderr_lines).strip() or '\n'.join(stdout_lines).strip()}"
                 )
             logger.debug("Reading FEniCSx diagnostics from %s", diagnostics_path)
             diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
@@ -437,7 +513,7 @@ class FenicsxPythonBackend(SpeechBackend):
         total_chunks = max(1, len(chunks))
         emit_progress(
             progress_callback,
-            stage="render-audio",
+            stage="assemble-audio",
             percent=0.0,
             absolute=f"0/{total_chunks} chunks",
             detail=speaker_id,
@@ -489,7 +565,7 @@ class FenicsxPythonBackend(SpeechBackend):
             )
             emit_progress(
                 progress_callback,
-                stage="render-audio",
+                stage="assemble-audio",
                 percent=(100.0 * index / total_chunks),
                 absolute=f"{index}/{total_chunks} chunks",
                 detail=f"{speaker_id} {chunk.id}",
@@ -513,12 +589,37 @@ class FenicsxPythonBackend(SpeechBackend):
             ],
             "breaths": breaths,
         }
+        emit_progress(
+            progress_callback,
+            stage="solve-audio",
+            percent=0.0,
+            absolute=f"{speaker_id} worker",
+            detail="launching",
+        )
         samples, diagnostics, wav_path = self._render_worker_payload(
             payload=payload,
             output_wav_path=output_wav_path,
+            progress_callback=progress_callback,
+            progress_detail=speaker_id,
+        )
+        emit_progress(
+            progress_callback,
+            stage="solve-audio",
+            percent=100.0,
+            absolute=f"{speaker_id} worker",
+            detail="completed",
         )
 
         chunk_renders: list[ChunkAudioRenderResult] = []
+        total_finalize_steps = max(1, len(chunk_ranges) + (1 if wav_path is not None else 0))
+        completed_finalize_steps = 0
+        emit_progress(
+            progress_callback,
+            stage="finalize-audio",
+            percent=0.0,
+            absolute=f"0/{total_finalize_steps} steps",
+            detail=speaker_id,
+        )
         for chunk, chunk_window_start, chunk_window_end, start_index, end_index in chunk_ranges:
             chunk_samples = tuple(samples[start_index:end_index])
             chunk_clacks = tuple(
@@ -546,9 +647,25 @@ class FenicsxPythonBackend(SpeechBackend):
                     extra={"diagnostics": diagnostics},
                 )
             )
+            completed_finalize_steps += 1
+            emit_progress(
+                progress_callback,
+                stage="finalize-audio",
+                percent=(100.0 * completed_finalize_steps / total_finalize_steps),
+                absolute=f"{completed_finalize_steps}/{total_finalize_steps} steps",
+                detail=f"{speaker_id} {chunk.id}",
+            )
 
         if wav_path is not None:
             _write_wav(samples, sample_rate, wav_path)
+            completed_finalize_steps += 1
+            emit_progress(
+                progress_callback,
+                stage="finalize-audio",
+                percent=(100.0 * completed_finalize_steps / total_finalize_steps),
+                absolute=f"{completed_finalize_steps}/{total_finalize_steps} steps",
+                detail=f"{speaker_id} speaker wav",
+            )
 
         return SpeakerAudioRenderResult(
             backend_name=self.name,

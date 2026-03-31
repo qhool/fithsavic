@@ -605,22 +605,64 @@ class SpeechBackend(ABC):
         parts_dir = Path(output_parts_dir) if output_parts_dir is not None else None
         if parts_dir is not None:
             parts_dir.mkdir(parents=True, exist_ok=True)
-            speakers = {
-                speaker_id: self._write_speaker_parts(
+            emit_progress(
+                progress_callback,
+                stage="write-parts",
+                percent=0.0,
+                absolute=f"0/{total_speakers} speakers",
+                detail="initializing",
+            )
+            written_speakers = {}
+            for index, (speaker_id, render) in enumerate(speakers.items(), start=1):
+                written_speakers[speaker_id] = self._write_speaker_parts(
                     render,
                     parts_dir=parts_dir,
                     keep_chunk_wavs=keep_chunk_wavs,
                 )
-                for speaker_id, render in speakers.items()
-            }
+                emit_progress(
+                    progress_callback,
+                    stage="write-parts",
+                    percent=(100.0 * index / total_speakers),
+                    absolute=f"{index}/{total_speakers} speakers",
+                    detail=speaker_id,
+                )
+            speakers = written_speakers
+        emit_progress(
+            progress_callback,
+            stage="mix-document",
+            percent=0.0,
+            absolute="0/1 mix",
+            detail="combining speakers",
+        )
         total_length = max((len(render.samples) for render in speakers.values()), default=1)
         samples = _mix_samples(
             total_length,
             [(0, render.samples) for render in speakers.values()],
         )
+        emit_progress(
+            progress_callback,
+            stage="mix-document",
+            percent=100.0,
+            absolute="1/1 mix",
+            detail="combined",
+        )
         wav_path = Path(output_wav_path) if output_wav_path is not None else None
         if wav_path is not None:
+            emit_progress(
+                progress_callback,
+                stage="write-master",
+                percent=0.0,
+                absolute="0/1 files",
+                detail=str(wav_path.name),
+            )
             _write_wav(samples, sample_rate, wav_path)
+            emit_progress(
+                progress_callback,
+                stage="write-master",
+                percent=100.0,
+                absolute="1/1 files",
+                detail=str(wav_path.name),
+            )
 
         return DocumentAudioRenderResult(
             backend_name=self.name,

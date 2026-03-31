@@ -1,8 +1,8 @@
 import json
+import io
 import os
 from pathlib import Path
 import statistics
-import subprocess
 import sys
 import wave
 
@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from src.progress import ProgressUpdate
 from src.core.romanization import parse_dialogue
 from src.core.speech_models import VocalMotor
 from src.pipeline.score_generation import ScoreGenerationOptions, generate_score_from_parsed_dialogue
@@ -180,34 +181,50 @@ def test_fenicsx_backend_render_speaker_audio_invokes_worker(monkeypatch, tmp_pa
         lambda vocal_motor, current_chunk, sample_times: fake_channels,
     )
 
-    def _fake_run(cmd, cwd, env, capture_output, text):
-        assert cmd[0] == "/tmp/fake-fenicsx-python"
-        assert cmd[1].endswith("_fenicsx_worker.py")
-        assert cwd == backend.repo_root
-        assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
-        assert env["UCX_TLS"] == "self"
-        input_path = Path(cmd[2])
-        wav_path = Path(cmd[3])
-        diagnostics_path = Path(cmd[4])
-        payload = json.loads(input_path.read_text(encoding="utf-8"))
-        assert payload["sample_rate"] == 8000
-        assert payload["speaker_id"] == "S1"
-        assert payload["chunk_id"] == "speaker_S1"
-        assert payload["channels"]["jaw.position"][:4] == [0.0, 1.0, 2.0, 3.0]
-        assert all(value == 0.0 for value in payload["channels"]["jaw.position"][4:])
-        wav_path.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(wav_path), "wb") as handle:
-            handle.setnchannels(1)
-            handle.setsampwidth(2)
-            handle.setframerate(8000)
-            handle.writeframes((1000).to_bytes(2, byteorder="little", signed=True) * 32)
-        diagnostics_path.write_text(
-            json.dumps({"sample_rate": 8000, "sample_count": 32, "duration_s": 0.004, "metrics": {}}),
-            encoding="utf-8",
-        )
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    class _FakePopen:
+        def __init__(self, cmd, cwd, env, stdout, stderr, text, **kwargs):
+            del stdout, stderr, text, kwargs
+            assert cmd[0] == "/tmp/fake-fenicsx-python"
+            assert cmd[1].endswith("_fenicsx_worker.py")
+            assert cwd == backend.repo_root
+            assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
+            assert env["UCX_TLS"] == "self"
+            input_path = Path(cmd[2])
+            wav_path = Path(cmd[3])
+            diagnostics_path = Path(cmd[4])
+            payload = json.loads(input_path.read_text(encoding="utf-8"))
+            assert payload["sample_rate"] == 8000
+            assert payload["speaker_id"] == "S1"
+            assert payload["chunk_id"] == "speaker_S1"
+            assert payload["channels"]["jaw.position"][:4] == [0.0, 1.0, 2.0, 3.0]
+            assert all(value == 0.0 for value in payload["channels"]["jaw.position"][4:])
+            wav_path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(wav_path), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(8000)
+                handle.writeframes((1000).to_bytes(2, byteorder="little", signed=True) * 32)
+            diagnostics_path.write_text(
+                json.dumps({"sample_rate": 8000, "sample_count": 32, "duration_s": 0.004, "metrics": {}}),
+                encoding="utf-8",
+            )
+            self.returncode = None
+            self.stdout = io.StringIO("PROGRESS|100.000000|32/32 steps|completed\n")
+            self.stderr = io.StringIO("")
+            self._polled = False
 
-    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.run", _fake_run)
+        def poll(self):
+            if not self._polled:
+                self._polled = True
+                return None
+            self.returncode = 0
+            return self.returncode
+
+        def communicate(self):
+            self.returncode = 0
+            return self.stdout.read(), self.stderr.read()
+
+    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.Popen", _FakePopen)
 
     rendered = backend.render_speaker_audio(control, "S1", sample_rate=8000, output_wav_path=output_wav)
 
@@ -217,6 +234,83 @@ def test_fenicsx_backend_render_speaker_audio_invokes_worker(monkeypatch, tmp_pa
     assert rendered.wav_path == output_wav
     assert len(rendered.samples) == 32
     assert rendered.extra["diagnostics"]["sample_count"] == 32
+
+
+def test_fenicsx_backend_render_speaker_audio_reports_stepwise_progress(monkeypatch):
+    backend = FenicsxPythonBackend(python_executable="/tmp/fake-fenicsx-python")
+    control = _load_vocal_motor_fixture()
+    updates: list[ProgressUpdate] = []
+
+    fake_sample_times = (0.0, 0.1, 0.2, 0.3)
+    fake_channels = {
+        channel_name: tuple(float(index) for index in range(len(fake_sample_times)))
+        for channel_name in CHANNEL_NAMES
+    }
+
+    monkeypatch.setattr(
+        "src.speech.backends.fenicsx_python._audio_sample_times",
+        lambda duration, sample_rate: fake_sample_times,
+    )
+    monkeypatch.setattr(
+        "src.speech.backends.fenicsx_python.evaluate_chunk_channels",
+        lambda vocal_motor, current_chunk, sample_times: fake_channels,
+    )
+    class _ProgressPopen:
+        def __init__(self, cmd, cwd, env, stdout, stderr, text, **kwargs):
+            del cwd, env, stdout, stderr, text, kwargs
+            self._wav_path = Path(cmd[3])
+            self._diagnostics_path = Path(cmd[4])
+            payload = json.loads(Path(cmd[2]).read_text(encoding="utf-8"))
+            self._sample_rate = int(payload["sample_rate"])
+            self.returncode = None
+            self.stdout = io.StringIO(
+                "PROGRESS|40.000000|4/10 steps|solving\n"
+                "PROGRESS|100.000000|10/10 steps|completed\n"
+            )
+            self.stderr = io.StringIO("")
+            self._polled = False
+            self._wav_path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(self._wav_path), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(self._sample_rate)
+                handle.writeframes(b"\x00\x00" * 32)
+            self._diagnostics_path.write_text(
+                json.dumps(
+                    {"sample_rate": self._sample_rate, "sample_count": 32, "duration_s": 0.004, "metrics": {}}
+                ),
+                encoding="utf-8",
+            )
+
+        def poll(self):
+            if not self._polled:
+                self._polled = True
+                return None
+            self.returncode = 0
+            return self.returncode
+
+        def communicate(self):
+            self.returncode = 0
+            return self.stdout.read(), self.stderr.read()
+
+    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.Popen", _ProgressPopen)
+
+    rendered = backend.render_speaker_audio(
+        control,
+        "S1",
+        sample_rate=8000,
+        progress_callback=updates.append,
+    )
+
+    assert rendered.sample_rate == 8000
+    assert updates[0].stage == "assemble-audio"
+    assert any(update.stage == "assemble-audio" and update.percent == 100.0 for update in updates)
+    assert any(
+        update.stage == "solve-audio" and update.percent == 40.0 and update.absolute == "4/10 steps"
+        for update in updates
+    )
+    assert any(update.stage == "solve-audio" and update.percent == 100.0 for update in updates)
+    assert any(update.stage == "finalize-audio" and update.percent == 100.0 for update in updates)
 
 
 @pytest.mark.skipif(
@@ -229,41 +323,59 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
     output_wav = tmp_path / "sample_dialogue.wav"
     worker_calls: list[tuple[str, str, int, int]] = []
 
-    def _fake_run(cmd, cwd, env, capture_output, text):
-        assert cmd[0] == "/tmp/fake-fenicsx-python"
-        assert cmd[1].endswith("_fenicsx_worker.py")
-        assert cwd == backend.repo_root
-        assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
-        assert env["UCX_TLS"] == "self"
-        input_path = Path(cmd[2])
-        wav_path = Path(cmd[3])
-        diagnostics_path = Path(cmd[4])
-        payload = json.loads(input_path.read_text(encoding="utf-8"))
-        sample_count = len(payload["channels"]["jaw.position"])
-        worker_calls.append((payload["speaker_id"], payload["chunk_id"], sample_count, len(payload.get("breaths", []))))
+    class _SampleDialoguePopen:
+        def __init__(self, cmd, cwd, env, stdout, stderr, text, **kwargs):
+            del stdout, stderr, text, kwargs
+            assert cmd[0] == "/tmp/fake-fenicsx-python"
+            assert cmd[1].endswith("_fenicsx_worker.py")
+            assert cwd == backend.repo_root
+            assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
+            assert env["UCX_TLS"] == "self"
+            input_path = Path(cmd[2])
+            wav_path = Path(cmd[3])
+            diagnostics_path = Path(cmd[4])
+            payload = json.loads(input_path.read_text(encoding="utf-8"))
+            sample_count = len(payload["channels"]["jaw.position"])
+            worker_calls.append((payload["speaker_id"], payload["chunk_id"], sample_count, len(payload.get("breaths", []))))
 
-        wav_path.parent.mkdir(parents=True, exist_ok=True)
-        frame = (750).to_bytes(2, byteorder="little", signed=True)
-        with wave.open(str(wav_path), "wb") as handle:
-            handle.setnchannels(1)
-            handle.setsampwidth(2)
-            handle.setframerate(payload["sample_rate"])
-            handle.writeframes(frame * sample_count)
+            wav_path.parent.mkdir(parents=True, exist_ok=True)
+            frame = (750).to_bytes(2, byteorder="little", signed=True)
+            with wave.open(str(wav_path), "wb") as handle:
+                handle.setnchannels(1)
+                handle.setsampwidth(2)
+                handle.setframerate(payload["sample_rate"])
+                handle.writeframes(frame * sample_count)
 
-        diagnostics_path.write_text(
-            json.dumps(
-                {
-                    "sample_rate": payload["sample_rate"],
-                    "sample_count": sample_count,
-                    "duration_s": sample_count / payload["sample_rate"],
-                    "metrics": {"worker_calls": len(worker_calls)},
-                }
-            ),
-            encoding="utf-8",
-        )
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            diagnostics_path.write_text(
+                json.dumps(
+                    {
+                        "sample_rate": payload["sample_rate"],
+                        "sample_count": sample_count,
+                        "duration_s": sample_count / payload["sample_rate"],
+                        "metrics": {"worker_calls": len(worker_calls)},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.returncode = None
+            self.stdout = io.StringIO(
+                f"PROGRESS|100.000000|{sample_count}/{sample_count} steps|completed\n"
+            )
+            self.stderr = io.StringIO("")
+            self._polled = False
 
-    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.run", _fake_run)
+        def poll(self):
+            if not self._polled:
+                self._polled = True
+                return None
+            self.returncode = 0
+            return self.returncode
+
+        def communicate(self):
+            self.returncode = 0
+            return self.stdout.read(), self.stderr.read()
+
+    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.Popen", _SampleDialoguePopen)
 
     rendered = backend.render_document_audio(
         vocal_motor,
