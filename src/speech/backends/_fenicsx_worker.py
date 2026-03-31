@@ -55,6 +55,19 @@ def _colored_noise(length: int, amplitudes: np.ndarray, seed: int) -> np.ndarray
     return filtered * amplitudes
 
 
+def _lowpass(signal: np.ndarray, alpha: float) -> np.ndarray:
+    output = np.zeros(len(signal), dtype=np.float64)
+    state = 0.0
+    for index, value in enumerate(signal):
+        state = ((1.0 - alpha) * state) + (alpha * float(value))
+        output[index] = state
+    return output
+
+
+def _highpass(signal: np.ndarray, alpha: float) -> np.ndarray:
+    return signal - _lowpass(signal, alpha)
+
+
 @dataclass(frozen=True)
 class SpeakerClackRenderSettings:
     synthesis: ClackSynthesisSettings
@@ -79,6 +92,37 @@ def _build_clack_signal(
         )
         end_index = min(length, start_index + len(burst))
         signal[start_index:end_index] += burst[: end_index - start_index]
+    return signal
+
+
+def _build_breath_signal(
+    length: int,
+    sample_rate: int,
+    breaths: list[dict[str, float]],
+    *,
+    seed: int,
+) -> np.ndarray:
+    signal = np.zeros(length, dtype=np.float64)
+    if not breaths:
+        return signal
+
+    rng = np.random.default_rng(seed)
+    for breath in breaths:
+        start_index = max(0, min(length - 1, int(round(float(breath["start"]) * sample_rate))))
+        breath_length = max(1, int(round(float(breath["duration"]) * sample_rate)))
+        end_index = min(length, start_index + breath_length)
+        if end_index <= start_index:
+            continue
+
+        local_length = end_index - start_index
+        drive = float(breath.get("drive", 0.0))
+        nasal_fraction = float(breath.get("nasal_fraction", 0.35))
+        envelope = np.sin(np.linspace(0.0, math.pi, local_length, endpoint=True)) ** 2
+        white = rng.uniform(-1.0, 1.0, local_length).astype(np.float64)
+        mouth_noise = _highpass(white, 0.14)
+        nose_noise = _lowpass(white, 0.08)
+        mixed = ((1.0 - nasal_fraction) * mouth_noise) + (0.55 * nasal_fraction * nose_noise)
+        signal[start_index:end_index] += drive * envelope * mixed
     return signal
 
 
@@ -209,13 +253,24 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
         clack_settings,
         seed=int(payload["seed"]) ^ 0x5A17,
     )
+    breaths = payload.get("breaths", [])
+    if not isinstance(breaths, list):
+        raise ValueError("breaths must be a list")
+    breath_signal = _build_breath_signal(
+        length,
+        sample_rate,
+        breaths,
+        seed=int(payload["seed"]) ^ 0x0BEEA7,
+    )
 
-    source = tone + noise + clack_signal
+    source = tone + noise + clack_signal + breath_signal
     return source, {
         "pressure_mean": float(np.mean(pressure_norm)),
         "pressure_peak": float(np.max(pressure_norm)),
         "noise_peak": float(np.max(np.abs(noise))),
         "clack_peak": float(np.max(np.abs(clack_signal))) if len(clack_signal) else 0.0,
+        "breath_peak": float(np.max(np.abs(breath_signal))) if len(breath_signal) else 0.0,
+        "breath_count": float(len(breaths)),
         "left_reference_hz": float(left_reference_hz),
         "right_reference_hz": float(right_reference_hz),
         "tension_to_frequency_exponent": float(TENSION_TO_FREQUENCY_EXPONENT),

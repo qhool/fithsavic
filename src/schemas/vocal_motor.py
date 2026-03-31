@@ -48,6 +48,15 @@ class ClackEventData(BaseModel):
     closure_drive: Annotated[float, Field(ge=0, le=1)]
 
 
+class BreathSectionData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: Annotated[float, Field(ge=0)]
+    duration: Annotated[float, Field(gt=0)]
+    drive: Annotated[float, Field(ge=0, le=1)]
+    nasal_fraction: Annotated[float, Field(ge=0, le=1)] = 0.35
+
+
 class JawData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -68,6 +77,7 @@ class ChannelsData(BaseModel):
 
 class VocalMotorChunkData(CommonChunkData):
     channels: ChannelsData
+    breaths: list[BreathSectionData] = Field(default_factory=list)
 
     @staticmethod
     def _check_signal_span(name: str, signal: SignalData, duration: float) -> None:
@@ -109,6 +119,13 @@ class VocalMotorChunkData(CommonChunkData):
         for clack in self.channels.jaw.clacks:
             if clack.t > self.duration:
                 raise ValueError("jaw clack extends beyond chunk duration")
+
+        breath_starts = [breath.start for breath in self.breaths]
+        if breath_starts != sorted(breath_starts):
+            raise ValueError("breaths must be ordered by start")
+        for breath in self.breaths:
+            if breath.start + breath.duration > self.duration:
+                raise ValueError("breath section extends beyond chunk duration")
 
         return self
 

@@ -7,7 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from src.core.romanization import parse_dialogue
 from src.core.speech_models import ExpressionChannel, Score
+from src.pipeline.score_generation import ScoreGenerationOptions, generate_score_from_parsed_dialogue
 from src.pipeline.score_to_vocal_motor import MatrixSignalTransform, TransformState, translate_score_to_vocal_motor
 from src.schemas.score import FitherScoreV2Data
 from src.schemas.vocal_motor import VocalMotorControlData
@@ -75,6 +77,42 @@ def test_translate_score_with_external_speaker_reference_preserves_reference():
 
     assert control.speakers.type == "external_file"
     assert control.speakers.path == "tests/fixtures/shared_speakers.json"
+
+
+def test_translate_score_to_vocal_motor_adds_breath_sections_when_speaker_profile_present():
+    payload = copy.deepcopy(_load_fixture("fither_score_v2_example.json"))
+    payload["speakers"]["S1"]["breath_profile"] = {
+        "cadence_s": 0.15,
+        "volume": 0.2,
+        "section_s": 0.08,
+        "nasal_fraction": 0.4,
+    }
+    score = Score.from_schema(FitherScoreV2Data.model_validate(payload))
+
+    control = translate_score_to_vocal_motor(score)
+    validated = VocalMotorControlData.model_validate_json(control.to_schema().model_dump_json())
+
+    breaths = [breath for chunk in validated.chunks for breath in chunk.breaths]
+    assert breaths
+    assert all(0.0 <= breath.start for breath in breaths)
+    assert all(breath.duration > 0.0 for breath in breaths)
+    assert all(breath.drive == pytest.approx(0.2) for breath in breaths)
+
+
+def test_sample_dialogue_translation_adds_breath_gap_chunks():
+    repo_root = Path(__file__).resolve().parents[2]
+    source_path = repo_root / "examples" / "sample_dialogue.fir"
+    dialogue = parse_dialogue(source_path.read_text(encoding="utf-8"), source_path=source_path)
+    score = generate_score_from_parsed_dialogue(
+        dialogue,
+        ScoreGenerationOptions(source_dir=str(repo_root)),
+    )
+
+    control = translate_score_to_vocal_motor(score)
+
+    breath_chunks = [chunk for chunk in control.chunks if "generated_breath_gap" in chunk.metadata.tags]
+    assert breath_chunks
+    assert any(chunk.breaths for chunk in breath_chunks)
 
 
 def test_matrix_signal_transform_drops_zero_coefficient_terms():

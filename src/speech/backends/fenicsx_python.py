@@ -16,11 +16,13 @@ from src.logging_utils import get_logger
 from src.speech.backends.base import (
     CHANNEL_NAMES,
     ChunkAudioRenderResult,
-    ChunkRenderResult,
     ClackRenderEvent,
+    SpeakerAudioRenderResult,
     SpeechBackend,
+    _select_speaker_window,
+    _speaker_chunks,
+    _write_wav,
     evaluate_chunk_channels,
-    uniform_sample_times,
 )
 
 
@@ -148,6 +150,7 @@ class FenicsxPythonBackend(SpeechBackend):
             env["PYTHONPATH"] = os.pathsep.join((repo_root, existing_pythonpath))
         else:
             env["PYTHONPATH"] = repo_root
+        env.setdefault("UCX_TLS", "self")
         return env
 
     def resolve_python_executable(self) -> Path:
@@ -194,88 +197,7 @@ class FenicsxPythonBackend(SpeechBackend):
         logger.debug("Serialized speaker metadata for speaker=%s keys=%s", speaker_id, sorted(schema.keys()))
         return schema
 
-    def render_chunk(
-        self,
-        vocal_motor: VocalMotor,
-        chunk: VocalMotorChunk,
-        *,
-        sample_times: tuple[float, ...] | None = None,
-    ) -> ChunkRenderResult:
-        logger.info(
-            "Rendering chunk control tables chunk=%s speaker=%s sample_times=%s",
-            chunk.id,
-            chunk.speaker,
-            "provided" if sample_times is not None else "auto",
-        )
-        local_times = sample_times or uniform_sample_times(chunk.duration, self.time_step)
-        channels = evaluate_chunk_channels(vocal_motor, chunk, local_times)
-        clacks = tuple(
-            ClackRenderEvent(
-                speaker_id=chunk.speaker,
-                chunk_id=chunk.id,
-                absolute_t=chunk.start + clack.t,
-                local_t=clack.t,
-                closure_drive=clack.closure_drive,
-            )
-            for clack in chunk.channels.jaw.clacks
-        )
-
-        driver_tables = FenicsxPythonDriverTables(
-            source_terms={
-                channel_name: channels[channel_name]
-                for channel_name in (
-                    "respiration.air_sac_pressure_drive",
-                    "respiration.expiratory_drive",
-                    "respiration.inspiratory_brake",
-                    "syrinx_left.labial_tension",
-                    "syrinx_left.medial_adduction",
-                    "syrinx_left.lateral_abduction",
-                    "syrinx_right.labial_tension",
-                    "syrinx_right.medial_adduction",
-                    "syrinx_right.lateral_abduction",
-                )
-            },
-            tract_controls={
-                channel_name: channels[channel_name]
-                for channel_name in CHANNEL_NAMES
-                if channel_name.startswith("upper_tract.")
-                or channel_name.startswith("tongue.")
-                or channel_name.startswith("jaw.")
-            },
-            clack_events=clacks,
-        )
-        logger.debug(
-            "Built driver tables for chunk=%s source_terms=%d tract_controls=%d clacks=%d",
-            chunk.id,
-            len(driver_tables.source_terms),
-            len(driver_tables.tract_controls),
-            len(driver_tables.clack_events),
-        )
-
-        python_executable: str | None
-        try:
-            python_executable = str(self.resolve_python_executable())
-        except FileNotFoundError:
-            python_executable = None
-
-        return ChunkRenderResult(
-            backend_name=self.name,
-            speaker_id=chunk.speaker,
-            chunk_id=chunk.id,
-            start=chunk.start,
-            duration=chunk.duration,
-            time_step=self.time_step,
-            sample_times=local_times,
-            channels=channels,
-            clacks=clacks,
-            extra={
-                "driver_tables": driver_tables,
-                "fenicsx_available": self.fenicsx_available,
-                "worker_python": python_executable,
-            },
-        )
-
-    def render_chunk_audio(
+    def _render_chunk_audio(
         self,
         vocal_motor: VocalMotor,
         chunk: VocalMotorChunk,
@@ -335,12 +257,22 @@ class FenicsxPythonBackend(SpeechBackend):
                 }
                 for clack in clacks
             ],
+            "breaths": [
+                {
+                    "start": breath.start,
+                    "duration": breath.duration,
+                    "drive": breath.drive,
+                    "nasal_fraction": breath.nasal_fraction,
+                }
+                for breath in chunk.breaths
+            ],
         }
         logger.info(
-            "Assembled FEniCSx control payload chunk=%s channels=%d clacks=%d",
+            "Assembled FEniCSx control payload chunk=%s channels=%d clacks=%d breaths=%d",
             chunk.id,
             len(payload["channels"]),
             len(payload["clacks"]),
+            len(payload["breaths"]),
         )
         logger.debug(
             "Payload settings for chunk=%s: %s",
@@ -407,5 +339,214 @@ class FenicsxPythonBackend(SpeechBackend):
                 "diagnostics": diagnostics,
                 "worker_python": str(python_executable),
                 "worker_script": str(self.worker_script_path),
+            },
+        )
+
+    def _speaker_chunks(self, vocal_motor: VocalMotor, speaker_id: str) -> tuple[VocalMotorChunk, ...]:
+        return _speaker_chunks(vocal_motor, speaker_id)
+
+    def _render_worker_payload(
+        self,
+        *,
+        payload: dict[str, object],
+        output_wav_path: str | Path | None = None,
+    ) -> tuple[tuple[float, ...], dict[str, object], Path | None]:
+        python_executable = self.resolve_python_executable()
+        diagnostics: dict[str, object]
+        with tempfile.TemporaryDirectory(prefix=f"fithsavic-fenicsx-{payload['chunk_id']}-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            input_path = tmp_path / "chunk.json"
+            wav_path = Path(output_wav_path) if output_wav_path is not None else tmp_path / "chunk.wav"
+            diagnostics_path = tmp_path / "diagnostics.json"
+            logger.debug("Writing FEniCSx worker payload to %s", input_path)
+            input_path.write_text(json.dumps(payload), encoding="utf-8")
+            logger.info(
+                "Launching FEniCSx worker chunk=%s python=%s",
+                payload["chunk_id"],
+                python_executable,
+            )
+            result = subprocess.run(
+                [
+                    str(python_executable),
+                    str(self.worker_script_path),
+                    str(input_path),
+                    str(wav_path),
+                    str(diagnostics_path),
+                ],
+                cwd=self.repo_root,
+                env=self._worker_environment(),
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                logger.critical(
+                    "FEniCSx worker failed chunk=%s returncode=%d stderr=%s",
+                    payload["chunk_id"],
+                    result.returncode,
+                    result.stderr.strip() or result.stdout.strip(),
+                )
+                raise RuntimeError(
+                    "fenicsx worker failed with exit code "
+                    f"{result.returncode}: {result.stderr.strip() or result.stdout.strip()}"
+                )
+            logger.debug("Reading FEniCSx diagnostics from %s", diagnostics_path)
+            diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+            logger.debug("Worker diagnostics chunk=%s metrics=%s", payload["chunk_id"], diagnostics.get("metrics", {}))
+            samples = _read_wav_samples(wav_path)
+        return samples, diagnostics, (Path(output_wav_path) if output_wav_path is not None else None)
+
+    def render_speaker_audio(
+        self,
+        vocal_motor: VocalMotor,
+        speaker_id: str,
+        *,
+        sample_rate: int = 16000,
+        output_wav_path: str | Path | None = None,
+        start_chunk_id: str | None = None,
+        end_chunk_id: str | None = None,
+        start_time: float | None = None,
+        end_time: float | None = None,
+    ) -> SpeakerAudioRenderResult:
+        if sample_rate <= 0:
+            logger.error("Invalid speaker audio sample rate=%s for speaker=%s", sample_rate, speaker_id)
+            raise ValueError("sample_rate must be positive")
+
+        chunks = self._speaker_chunks(vocal_motor, speaker_id)
+        if not chunks:
+            logger.error("Requested speaker audio render for missing speaker=%s", speaker_id)
+            raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
+        chunks, window_start, window_end = _select_speaker_window(
+            chunks,
+            start_chunk_id=start_chunk_id,
+            end_chunk_id=end_chunk_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
+
+        total_duration = window_end - window_start
+        total_length = max(1, int(round(total_duration * sample_rate)))
+        logger.info(
+            "Rendering continuous speaker audio for speaker=%s chunks=%d sample_rate=%d total_duration=%s",
+            speaker_id,
+            len(chunks),
+            sample_rate,
+            total_duration,
+        )
+
+        channels = {channel_name: [0.0] * total_length for channel_name in CHANNEL_NAMES}
+        clacks: list[ClackRenderEvent] = []
+        breaths: list[dict[str, float]] = []
+        chunk_ranges: list[tuple[VocalMotorChunk, float, float, int, int]] = []
+        for chunk in chunks:
+            chunk_window_start = max(window_start, chunk.start)
+            chunk_window_end = min(window_end, chunk.start + chunk.duration)
+            if chunk_window_end <= chunk_window_start:
+                continue
+            chunk_length = max(1, int(round((chunk_window_end - chunk_window_start) * sample_rate)))
+            chunk_times = tuple(
+                (chunk_window_start - chunk.start) + (index / sample_rate)
+                for index in range(chunk_length)
+            )
+            chunk_channels = evaluate_chunk_channels(vocal_motor, chunk, chunk_times)
+            start_index = int(round((chunk_window_start - window_start) * sample_rate))
+            rendered_length = len(next(iter(chunk_channels.values()))) if chunk_channels else 0
+            end_index = min(total_length, start_index + rendered_length)
+            chunk_ranges.append((chunk, chunk_window_start, chunk_window_end, start_index, end_index))
+            for channel_name, series in chunk_channels.items():
+                writable = min(end_index - start_index, len(series))
+                channels[channel_name][start_index:end_index] = list(series[:writable])
+            clacks.extend(
+                ClackRenderEvent(
+                    speaker_id=chunk.speaker,
+                    chunk_id=chunk.id,
+                    absolute_t=chunk.start + clack.t,
+                    local_t=(chunk.start + clack.t) - window_start,
+                    closure_drive=clack.closure_drive,
+                )
+                for clack in chunk.channels.jaw.clacks
+                if window_start <= (chunk.start + clack.t) <= window_end
+            )
+            breaths.extend(
+                {
+                    "start": (chunk.start + breath.start) - window_start,
+                    "duration": breath.duration,
+                    "drive": breath.drive,
+                    "nasal_fraction": breath.nasal_fraction,
+                }
+                for breath in chunk.breaths
+                if (chunk.start + breath.start) < window_end
+                and ((chunk.start + breath.start + breath.duration) > window_start)
+            )
+
+        payload = {
+            "speaker_id": speaker_id,
+            "chunk_id": f"speaker_{speaker_id}",
+            "sample_rate": sample_rate,
+            "seed": _stable_seed(speaker_id, "speaker", str(sample_rate)),
+            "speaker": self._speaker_schema(vocal_motor, speaker_id),
+            "settings": self.acoustic_settings.to_payload(),
+            "channels": {channel_name: series for channel_name, series in channels.items()},
+            "clacks": [
+                {
+                    "absolute_t": clack.absolute_t,
+                    "local_t": clack.local_t,
+                    "closure_drive": clack.closure_drive,
+                }
+                for clack in clacks
+            ],
+            "breaths": breaths,
+        }
+        samples, diagnostics, wav_path = self._render_worker_payload(
+            payload=payload,
+            output_wav_path=output_wav_path,
+        )
+
+        chunk_renders: list[ChunkAudioRenderResult] = []
+        for chunk, chunk_window_start, chunk_window_end, start_index, end_index in chunk_ranges:
+            chunk_samples = tuple(samples[start_index:end_index])
+            chunk_clacks = tuple(
+                ClackRenderEvent(
+                    speaker_id=clack.speaker_id,
+                    chunk_id=clack.chunk_id,
+                    absolute_t=clack.absolute_t,
+                    local_t=clack.absolute_t - chunk_window_start,
+                    closure_drive=clack.closure_drive,
+                )
+                for clack in clacks
+                if clack.chunk_id == chunk.id
+            )
+            chunk_renders.append(
+                ChunkAudioRenderResult(
+                    backend_name=self.name,
+                    speaker_id=speaker_id,
+                    chunk_id=chunk.id,
+                    start=chunk_window_start,
+                    duration=chunk_window_end - chunk_window_start,
+                    sample_rate=sample_rate,
+                    samples=chunk_samples,
+                    clacks=chunk_clacks,
+                    wav_path=None,
+                    extra={"diagnostics": diagnostics},
+                )
+            )
+
+        if wav_path is not None:
+            _write_wav(samples, sample_rate, wav_path)
+
+        return SpeakerAudioRenderResult(
+            backend_name=self.name,
+            speaker_id=speaker_id,
+            start=window_start,
+            duration=total_duration,
+            sample_rate=sample_rate,
+            samples=samples,
+            clacks=tuple(sorted(clacks, key=lambda item: item.absolute_t)),
+            chunks=tuple(chunk_renders),
+            wav_path=wav_path,
+            extra={
+                "diagnostics": diagnostics,
+                "worker_python": str(self.resolve_python_executable()),
+                "worker_script": str(self.worker_script_path),
+                "breath_count": len(breaths),
             },
         )

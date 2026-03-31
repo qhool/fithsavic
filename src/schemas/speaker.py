@@ -118,6 +118,15 @@ class ClackProfileData(BaseModel):
     close: ClackClosureProfileData | None = None
 
 
+class BreathProfileData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cadence_s: float = Field(default=4.5, gt=0)
+    volume: float = Field(default=0.2, ge=0, le=1)
+    section_s: float = Field(default=0.18, gt=0)
+    nasal_fraction: float = Field(default=0.35, ge=0, le=1)
+
+
 class SpeakerData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -132,6 +141,7 @@ class SpeakerData(BaseModel):
     pitch_mapping: PitchMappingData | None = None
     source_control_mapping: SourceControlMappingData | None = None
     clack_profile: ClackProfileData | None = None
+    breath_profile: BreathProfileData | None = None
 
 
 class SpeakerDefinitionsFileRefData(BaseModel):

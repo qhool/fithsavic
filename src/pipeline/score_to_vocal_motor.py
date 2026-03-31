@@ -7,7 +7,9 @@ import sympy as sp
 from sympy.parsing.sympy_parser import parse_expr
 
 from src.core.speech_models import (
+    BreathSection,
     Channels,
+    ChunkMetadata,
     ChunkProvenance,
     ClackProfile,
     ClackType,
@@ -142,6 +144,8 @@ TONGUE_MATRIX = (
 JAW_INPUT_ORDER = ("bias", "roughness", "color")
 JAW_OUTPUT_ORDER = ("position",)
 JAW_MATRIX = ((0.24, 0.30, 0.16),)
+MIN_BREATH_REST_S = 0.08
+BREATH_REST_MARGIN_S = 0.02
 
 
 @lru_cache(maxsize=None)
@@ -473,6 +477,219 @@ def _chunk_provenance(chunk) -> ChunkProvenance:
     return provenance
 
 
+def _merged_note_intervals(*note_groups: list[NoteEvent], duration: float) -> list[tuple[float, float]]:
+    intervals: list[tuple[float, float]] = []
+    for notes in note_groups:
+        for note in notes:
+            start = max(0.0, min(duration, note.start))
+            end = max(start, min(duration, note.start + note.duration))
+            if end > start:
+                intervals.append((start, end))
+    if not intervals:
+        return []
+    intervals.sort()
+    merged = [intervals[0]]
+    for start, end in intervals[1:]:
+        previous_start, previous_end = merged[-1]
+        if start <= previous_end:
+            merged[-1] = (previous_start, max(previous_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _rest_intervals(*note_groups: list[NoteEvent], duration: float) -> list[tuple[float, float]]:
+    rests: list[tuple[float, float]] = []
+    cursor = 0.0
+    for start, end in _merged_note_intervals(*note_groups, duration=duration):
+        if start > cursor:
+            rests.append((cursor, start))
+        cursor = max(cursor, end)
+    if cursor < duration:
+        rests.append((cursor, duration))
+    return rests
+
+
+def _chunk_breath_candidates(
+    chunk,
+    speaker: Speaker,
+    left_notes: list[NoteEvent],
+    right_notes: list[NoteEvent],
+) -> list[tuple[float, float]]:
+    profile = speaker.breath_profile
+    if profile is None:
+        return []
+
+    minimum_rest = max(MIN_BREATH_REST_S, min(profile.section_s * 0.7, 0.16))
+    candidates: list[tuple[float, float]] = []
+    for rest_start, rest_end in _rest_intervals(left_notes, right_notes, duration=chunk.duration):
+        rest_duration = rest_end - rest_start
+        if rest_duration < minimum_rest:
+            continue
+        candidates.append((rest_start, rest_end))
+    return candidates
+
+
+def _assign_breaths_to_chunks(
+    chunks: list[VocalMotorChunk],
+    *,
+    speakers: dict[str, Speaker] | object | None,
+    candidate_windows: dict[str, list[tuple[float, float]]],
+) -> None:
+    if not isinstance(speakers, dict):
+        return
+
+    for speaker_id, speaker in speakers.items():
+        profile = speaker.breath_profile
+        if profile is None:
+            continue
+
+        speaker_chunks = [chunk for chunk in chunks if chunk.speaker == speaker_id]
+        if not speaker_chunks:
+            continue
+
+        next_due_abs = speaker_chunks[0].start + profile.cadence_s
+        for chunk in speaker_chunks:
+            for rest_start, rest_end in candidate_windows.get(chunk.id, ()):
+                absolute_rest_end = chunk.start + rest_end
+                if absolute_rest_end < next_due_abs:
+                    continue
+
+                usable_duration = min(
+                    profile.section_s,
+                    max(0.0, (rest_end - rest_start) - (2.0 * BREATH_REST_MARGIN_S)),
+                )
+                if usable_duration <= 0:
+                    continue
+
+                earliest_local_start = max(rest_start + BREATH_REST_MARGIN_S, next_due_abs - chunk.start)
+                latest_local_start = rest_end - BREATH_REST_MARGIN_S - usable_duration
+                if latest_local_start < earliest_local_start:
+                    continue
+                local_start = earliest_local_start
+                chunk.breaths.append(
+                    BreathSection(
+                        start=round(local_start, 6),
+                        duration=round(usable_duration, 6),
+                        drive=round(float(profile.volume), 6),
+                        nasal_fraction=round(float(profile.nasal_fraction), 6),
+                    )
+                )
+                next_due_abs = chunk.start + local_start + profile.cadence_s
+                break
+
+
+def _breath_gap_channels() -> Channels:
+    return Channels(
+        respiration=Respiration(
+            air_sac_pressure_drive=Signal.constant(0.08),
+            expiratory_drive=Signal.constant(0.0),
+            inspiratory_brake=Signal.constant(0.0),
+        ),
+        syrinx_left=SyrinxSide(
+            labial_tension=Signal.constant(0.02),
+            medial_adduction=Signal.constant(0.08),
+            lateral_abduction=Signal.constant(0.32),
+        ),
+        syrinx_right=SyrinxSide(
+            labial_tension=Signal.constant(0.02),
+            medial_adduction=Signal.constant(0.08),
+            lateral_abduction=Signal.constant(0.32),
+        ),
+        upper_tract=UpperTract(
+            laryngeal_aperture=Signal.constant(0.8),
+        ),
+        tongue=Tongue(
+            protraction=Signal.constant(0.18),
+            retraction=Signal.constant(0.18),
+            elevation=Signal.constant(0.14),
+            depression=Signal.constant(0.14),
+            arching=Signal.constant(0.16),
+            tip_constriction=Signal.constant(0.08),
+        ),
+        jaw=Jaw(
+            position=Signal.constant(0.14),
+            clacks=[],
+        ),
+    )
+
+
+def _insert_breath_gap_chunks(
+    chunks: list[VocalMotorChunk],
+    *,
+    speakers: dict[str, Speaker] | object | None,
+) -> list[VocalMotorChunk]:
+    if not isinstance(speakers, dict):
+        return chunks
+
+    expanded: list[VocalMotorChunk] = []
+    chunks_by_speaker: dict[str, list[VocalMotorChunk]] = {}
+    for chunk in chunks:
+        chunks_by_speaker.setdefault(chunk.speaker, []).append(chunk)
+
+    gap_chunk_index = 0
+    for speaker_id, speaker_chunks in chunks_by_speaker.items():
+        speaker = speakers.get(speaker_id)
+        profile = speaker.breath_profile if speaker is not None else None
+        ordered = sorted(speaker_chunks, key=lambda chunk: chunk.start)
+        expanded.extend(ordered)
+        if profile is None or len(ordered) < 2:
+            continue
+
+        next_due_abs = ordered[0].start + profile.cadence_s
+        for previous, current in zip(ordered, ordered[1:]):
+            gap_start = previous.start + previous.duration
+            gap_end = current.start
+            gap_duration = gap_end - gap_start
+            minimum_gap = max(MIN_BREATH_REST_S, min(profile.section_s * 0.7, 0.16))
+            if gap_duration < minimum_gap:
+                continue
+            if gap_end < next_due_abs:
+                continue
+
+            usable_duration = min(
+                profile.section_s,
+                max(0.0, gap_duration - (2.0 * BREATH_REST_MARGIN_S)),
+            )
+            if usable_duration <= 0:
+                continue
+
+            gap_chunk_index += 1
+            local_start = max(BREATH_REST_MARGIN_S, next_due_abs - gap_start)
+            latest_local_start = gap_duration - BREATH_REST_MARGIN_S - usable_duration
+            if latest_local_start < local_start:
+                continue
+
+            breath_chunk = VocalMotorChunk(
+                id=f"breath_{speaker_id}_{gap_chunk_index}",
+                speaker=speaker_id,
+                start=gap_start,
+                duration=gap_duration,
+                metadata=ChunkMetadata(
+                    tags=["translated_from_score", "generated_breath_gap"],
+                    attrs={"kind": "breath_gap"},
+                ),
+                subtitles=[],
+                provenance=ChunkProvenance(
+                    source_chunk_id=previous.id,
+                    stage="score_to_vocal_motor",
+                ),
+                channels=_breath_gap_channels(),
+                breaths=[
+                    BreathSection(
+                        start=round(local_start, 6),
+                        duration=round(usable_duration, 6),
+                        drive=round(float(profile.volume), 6),
+                        nasal_fraction=round(float(profile.nasal_fraction), 6),
+                    )
+                ],
+            )
+            expanded.append(breath_chunk)
+            next_due_abs = gap_start + local_start + profile.cadence_s
+
+    return sorted(expanded, key=lambda chunk: (chunk.start, chunk.id))
+
+
 def _apply_transforms(state: TransformState) -> dict[str, dict[str, Signal]]:
     return {transform.target: transform.apply(state) for transform in STANDARD_SIGNAL_TRANSFORMS}
 
@@ -488,6 +705,7 @@ def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions |
         speakers = runtime_score.speakers
 
     chunks: list[VocalMotorChunk] = []
+    breath_candidates: dict[str, list[tuple[float, float]]] = {}
     for chunk in runtime_score.chunks:
         speaker = speakers[chunk.speaker] if isinstance(speakers, dict) else Speaker.create(id=chunk.speaker)
         if options.upper_note_side == "left":
@@ -505,6 +723,7 @@ def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions |
             note_refs=_note_refs(context, chunk, speaker, left_notes, right_notes),
         )
         transformed = _apply_transforms(state)
+        breath_candidates[chunk.id] = _chunk_breath_candidates(chunk, speaker, left_notes, right_notes)
 
         metadata = chunk.metadata.model_copy(deep=True)
         if options.translated_tag and options.translated_tag not in metadata.tags:
@@ -536,8 +755,20 @@ def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions |
                         ],
                     ),
                 ),
+                breaths=[],
             )
         )
+
+    _assign_breaths_to_chunks(
+        chunks,
+        speakers=speakers,
+        candidate_windows=breath_candidates,
+    )
+
+    chunks = _insert_breath_gap_chunks(
+        chunks,
+        speakers=speakers,
+    )
 
     return VocalMotor(
         meta=Meta(),

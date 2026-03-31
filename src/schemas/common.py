@@ -130,28 +130,16 @@ class SignalData(RootModel[SignalRoot]):
         end: float | None = None,
         signal_stack: tuple[str, ...] = (),
     ) -> sp.Expr:
-        print(
-            "BEGIN SignalData.to_sympy "
-            f"piecewise={self.is_piecewise} "
-            f"segments={len(self.root) if isinstance(self.root, list) else 0} "
-            f"signal_stack={signal_stack}",
-            flush=True,
-        )
         context = context or ExpressionContextData()
 
         if not self.is_piecewise:
             result = sp.piecewise_fold(
                 self._piece_to_sympy(self.root, context, end=end, signal_stack=signal_stack)
             )
-            print("END SignalData.to_sympy scalar", flush=True)
             return result
 
         branches: list[tuple[sp.Expr, sp.Expr | bool]] = []
         for index, segment in enumerate(self.segments):
-            print(
-                f"SignalData.to_sympy segment {index + 1}/{len(self.segments)} start={segment.start}",
-                flush=True,
-            )
             next_start = self.segments[index + 1].start if index + 1 < len(self.segments) else None
             branch_end = next_start if next_start is not None else end
             branch_expr = self._piece_to_sympy(
@@ -172,10 +160,7 @@ class SignalData(RootModel[SignalRoot]):
             branches.append((branch_expr, condition))
 
         branches.append((sp.nan, True))
-        print("SignalData.to_sympy piecewise_fold start", flush=True)
-        result = sp.piecewise_fold(sp.Piecewise(*branches))
-        print("END SignalData.to_sympy piecewise", flush=True)
-        return result
+        return sp.piecewise_fold(sp.Piecewise(*branches))
 
     def evaluate(
         self,
@@ -303,7 +288,6 @@ class ExpressionContextData(BaseModel):
         end: float | None = None,
         signal_stack: tuple[str, ...] = (),
     ) -> sp.Expr:
-        print(f"BEGIN resolve_signal name={name} stack={signal_stack}", flush=True)
         if name in signal_stack:
             cycle = " -> ".join((*signal_stack, name))
             raise ValueError(f"cyclic signal reference detected: {cycle}")
@@ -316,7 +300,6 @@ class ExpressionContextData(BaseModel):
             end=end,
             signal_stack=(*signal_stack, name),
         )
-        print(f"END resolve_signal name={name}", flush=True)
         return result
 
     def parse_expression(
@@ -327,8 +310,6 @@ class ExpressionContextData(BaseModel):
         local_symbols: Mapping[str, Any] | None = None,
         signal_stack: tuple[str, ...] = (),
     ) -> sp.Expr:
-        preview = expr if len(expr) <= 200 else f"{expr[:200]}..."
-        print(f"BEGIN parse_expression expr={preview!r} stack={signal_stack}", flush=True)
         parse_locals, allowed_symbols = self._build_parse_locals(
             end=end,
             local_symbols=local_symbols,
@@ -361,7 +342,6 @@ class ExpressionContextData(BaseModel):
             key=lambda symbol: symbol.name,
         )
         for symbol in signal_symbols:
-            print(f"parse_expression resolving signal symbol={symbol.name}", flush=True)
             parsed = parsed.subs(
                 symbol,
                 self.resolve_signal(
@@ -382,10 +362,7 @@ class ExpressionContextData(BaseModel):
             joined = ", ".join(unknown_symbols)
             raise ValueError(f"unknown symbol(s) in expression '{expr}': {joined}")
 
-        print("parse_expression piecewise_fold start", flush=True)
-        result = sp.piecewise_fold(parsed)
-        print(f"END parse_expression expr={preview!r}", flush=True)
-        return result
+        return sp.piecewise_fold(parsed)
 
 
 class TokenSpanData(BaseModel):

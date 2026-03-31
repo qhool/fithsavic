@@ -48,6 +48,7 @@ from src.schemas.score import (
     ScoreGlobalData,
 )
 from src.schemas.speaker import (
+    BreathProfileData,
     CharacteristicTuneData,
     ClackClosureProfileData,
     ClackProfileData,
@@ -65,6 +66,7 @@ from src.schemas.speaker import (
 )
 from src.schemas.writing import ClusterSpecData, ClusterSpecDocumentData, OnsetSpecData, RadialSpecData
 from src.schemas.vocal_motor import (
+    BreathSectionData,
     ChannelsData,
     ClackEventData as VocalMotorClackEventData,
     JawData,
@@ -109,8 +111,10 @@ SourceSideMapping = SourceSideMappingData
 SourceControlMapping = SourceControlMappingData
 ClackClosureProfile = ClackClosureProfileData
 ClackProfile = ClackProfileData
+BreathProfile = BreathProfileData
 SpeakerFileRef = SpeakerDefinitionsFileRefData
 
+BreathSection = BreathSectionData
 VocalMotorClackEvent = VocalMotorClackEventData
 Meta = MetaData
 
@@ -512,9 +516,7 @@ class Signal:
                 raise ValueError(
                     f"cannot compile expression with unresolved symbols without context: {sorted(unresolved)}"
                 )
-            print("BEGIN SIGNAL.to_sympy()", flush=True)
             expr = self.to_sympy(context_schema, end=end)
-            print("END SIGNAL.to_sympy()", flush=True)
 
         simplified = sp.simplify(expr)
         if not simplified.free_symbols:
@@ -522,7 +524,6 @@ class Signal:
             return lambda t, constant=value: constant
 
         expr_text = sp.sstr(simplified)
-        print(f"COMPILING SYMPY EXPRESSION: {expr_text}", flush=True)
         logger.debug("Compiling SymPy evaluator expression=%s", expr_text)
         compiled = sp.lambdify(
             TIME_SYMBOL,
@@ -713,6 +714,14 @@ class Speaker:
     @clack_profile.setter
     def clack_profile(self, value: ClackProfile | None) -> None:
         self.schema.clack_profile = value
+
+    @property
+    def breath_profile(self) -> BreathProfile | None:
+        return self.schema.breath_profile
+
+    @breath_profile.setter
+    def breath_profile(self, value: BreathProfile | None) -> None:
+        self.schema.breath_profile = value
 
 
 @dataclass
@@ -1020,6 +1029,7 @@ class VocalMotorChunk:
     subtitles: list[SubtitleBlockData]
     provenance: ChunkProvenanceData | None
     channels: Channels
+    breaths: list[BreathSectionData] = field(default_factory=list)
 
     @classmethod
     def from_schema(
@@ -1037,6 +1047,7 @@ class VocalMotorChunk:
             subtitles=[subtitle.model_copy(deep=True) for subtitle in chunk.subtitles],
             provenance=chunk.provenance.model_copy(deep=True) if chunk.provenance is not None else None,
             channels=Channels.from_schema(chunk.channels, context=context),
+            breaths=[breath.model_copy(deep=True) for breath in chunk.breaths],
         )
 
     def to_schema(self) -> VocalMotorChunkData:
@@ -1049,6 +1060,7 @@ class VocalMotorChunk:
             subtitles=[subtitle.model_copy(deep=True) for subtitle in self.subtitles],
             provenance=self.provenance.model_copy(deep=True) if self.provenance is not None else None,
             channels=self.channels.to_schema(),
+            breaths=[breath.model_copy(deep=True) for breath in self.breaths],
         )
 
 

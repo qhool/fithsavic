@@ -90,17 +90,17 @@ def _estimate_pitch_track(
     return pitches
 
 
-def test_fenicsx_backend_render_chunk_samples_control_channels():
+def test_fenicsx_backend_render_speaker_range_samples_control_channels():
     backend = FenicsxPythonBackend(time_step=0.1)
     control = _load_vocal_motor_fixture()
     chunk = control.chunks[0]
 
-    rendered = backend.render_chunk(control, chunk)
+    rendered = backend.render_speaker(control, "S1", start_chunk_id=chunk.id, end_chunk_id=chunk.id)
 
     assert rendered.backend_name == "fenicsx-python"
-    assert rendered.chunk_id == chunk.id
     assert rendered.speaker_id == chunk.speaker
     assert rendered.sample_times[0] == 0.0
+    assert rendered.duration == chunk.duration
     assert rendered.sample_times[-1] == chunk.duration
     assert set(rendered.channels.keys()) >= {
         "respiration.air_sac_pressure_drive",
@@ -110,9 +110,7 @@ def test_fenicsx_backend_render_chunk_samples_control_channels():
         "jaw.clack_drive",
     }
     assert len(rendered.channels["jaw.position"]) == len(rendered.sample_times)
-    driver_tables = rendered.extra["driver_tables"]
-    assert "respiration.air_sac_pressure_drive" in driver_tables.source_terms
-    assert "upper_tract.laryngeal_aperture" in driver_tables.tract_controls
+    assert rendered.chunks[0].chunk_id == chunk.id
 
 
 def test_fenicsx_backend_render_speaker_aggregates_absolute_timeline():
@@ -128,6 +126,18 @@ def test_fenicsx_backend_render_speaker_aggregates_absolute_timeline():
     assert len(rendered.channels["respiration.air_sac_pressure_drive"]) == len(rendered.sample_times)
     assert rendered.clacks
     assert rendered.clacks[0].absolute_t == control.chunks[0].start + control.chunks[0].channels.jaw.clacks[0].t
+
+
+def test_fenicsx_backend_render_speaker_supports_time_window():
+    backend = FenicsxPythonBackend(time_step=0.1)
+    control = _load_vocal_motor_fixture()
+
+    rendered = backend.render_speaker(control, "S1", start_time=0.1, end_time=0.4)
+
+    assert rendered.start == pytest.approx(0.1)
+    assert rendered.duration == pytest.approx(0.3)
+    assert rendered.sample_times[0] == 0.0
+    assert rendered.sample_times[-1] == pytest.approx(0.3)
 
 
 def test_fenicsx_backend_render_document_returns_per_speaker_results():
@@ -150,11 +160,10 @@ def test_fenicsx_backend_prefers_explicit_env_override(monkeypatch):
     assert backend.resolve_python_executable() == Path(expected)
 
 
-def test_fenicsx_backend_render_chunk_audio_invokes_worker(monkeypatch, tmp_path):
+def test_fenicsx_backend_render_speaker_audio_invokes_worker(monkeypatch, tmp_path):
     backend = FenicsxPythonBackend(python_executable="/tmp/fake-fenicsx-python")
     control = _load_vocal_motor_fixture()
-    chunk = control.chunks[0]
-    output_wav = tmp_path / "chunk.wav"
+    output_wav = tmp_path / "speaker.wav"
 
     fake_sample_times = (0.0, 0.1, 0.2, 0.3)
     fake_channels = {
@@ -176,13 +185,16 @@ def test_fenicsx_backend_render_chunk_audio_invokes_worker(monkeypatch, tmp_path
         assert cmd[1].endswith("_fenicsx_worker.py")
         assert cwd == backend.repo_root
         assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
+        assert env["UCX_TLS"] == "self"
         input_path = Path(cmd[2])
         wav_path = Path(cmd[3])
         diagnostics_path = Path(cmd[4])
         payload = json.loads(input_path.read_text(encoding="utf-8"))
         assert payload["sample_rate"] == 8000
         assert payload["speaker_id"] == "S1"
-        assert payload["channels"]["jaw.position"] == [0.0, 1.0, 2.0, 3.0]
+        assert payload["chunk_id"] == "speaker_S1"
+        assert payload["channels"]["jaw.position"][:4] == [0.0, 1.0, 2.0, 3.0]
+        assert all(value == 0.0 for value in payload["channels"]["jaw.position"][4:])
         wav_path.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(wav_path), "wb") as handle:
             handle.setnchannels(1)
@@ -197,10 +209,10 @@ def test_fenicsx_backend_render_chunk_audio_invokes_worker(monkeypatch, tmp_path
 
     monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.run", _fake_run)
 
-    rendered = backend.render_chunk_audio(control, chunk, sample_rate=8000, output_wav_path=output_wav)
+    rendered = backend.render_speaker_audio(control, "S1", sample_rate=8000, output_wav_path=output_wav)
 
     assert rendered.backend_name == "fenicsx-python"
-    assert rendered.chunk_id == chunk.id
+    assert rendered.speaker_id == "S1"
     assert rendered.sample_rate == 8000
     assert rendered.wav_path == output_wav
     assert len(rendered.samples) == 32
@@ -215,19 +227,20 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
     backend = FenicsxPythonBackend(python_executable="/tmp/fake-fenicsx-python")
     vocal_motor = _load_sample_dialogue_vocal_motor()
     output_wav = tmp_path / "sample_dialogue.wav"
-    worker_calls: list[tuple[str, str, int]] = []
+    worker_calls: list[tuple[str, str, int, int]] = []
 
     def _fake_run(cmd, cwd, env, capture_output, text):
         assert cmd[0] == "/tmp/fake-fenicsx-python"
         assert cmd[1].endswith("_fenicsx_worker.py")
         assert cwd == backend.repo_root
         assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
+        assert env["UCX_TLS"] == "self"
         input_path = Path(cmd[2])
         wav_path = Path(cmd[3])
         diagnostics_path = Path(cmd[4])
         payload = json.loads(input_path.read_text(encoding="utf-8"))
         sample_count = len(payload["channels"]["jaw.position"])
-        worker_calls.append((payload["speaker_id"], payload["chunk_id"], sample_count))
+        worker_calls.append((payload["speaker_id"], payload["chunk_id"], sample_count, len(payload.get("breaths", []))))
 
         wav_path.parent.mkdir(parents=True, exist_ok=True)
         frame = (750).to_bytes(2, byteorder="little", signed=True)
@@ -262,10 +275,11 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
     assert rendered.wav_path == output_wav
     assert output_wav.exists()
     assert set(rendered.speakers.keys()) == {"S1", "S2"}
-    assert len(worker_calls) == len(vocal_motor.chunks)
+    assert len(worker_calls) == len(rendered.speakers)
     assert len(rendered.speakers["S1"].chunks) > len(rendered.speakers["S2"].chunks)
     assert len(rendered.samples) >= int(14.0 * 100)
     assert any(abs(sample) > 0 for sample in rendered.samples)
+    assert any(breath_count > 0 for _, _, _, breath_count in worker_calls)
 
 
 @pytest.mark.skipif(

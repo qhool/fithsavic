@@ -97,6 +97,8 @@ class ChunkRenderResult:
 class SpeakerRenderResult:
     backend_name: str
     speaker_id: str
+    start: float
+    duration: float
     time_step: float
     sample_times: tuple[float, ...]
     channels: dict[str, tuple[float, ...]]
@@ -131,6 +133,8 @@ class ChunkAudioRenderResult:
 class SpeakerAudioRenderResult:
     backend_name: str
     speaker_id: str
+    start: float
+    duration: float
     sample_rate: int
     samples: tuple[float, ...]
     clacks: tuple[ClackRenderEvent, ...]
@@ -294,6 +298,50 @@ def _write_wav(samples: tuple[float, ...], sample_rate: int, wav_path: Path) -> 
         handle.writeframes(bytes(pcm_frames))
 
 
+def _speaker_chunks(vocal_motor: VocalMotor, speaker_id: str) -> tuple[VocalMotorChunk, ...]:
+    return tuple(
+        chunk
+        for chunk in sorted(vocal_motor.chunks, key=lambda item: item.start)
+        if chunk.speaker == speaker_id
+    )
+
+
+def _select_speaker_window(
+    chunks: tuple[VocalMotorChunk, ...],
+    *,
+    start_chunk_id: str | None = None,
+    end_chunk_id: str | None = None,
+    start_time: float | None = None,
+    end_time: float | None = None,
+) -> tuple[tuple[VocalMotorChunk, ...], float, float]:
+    if not chunks:
+        raise ValueError("speaker has no chunks")
+
+    chunk_index = {chunk.id: index for index, chunk in enumerate(chunks)}
+    start_index = 0 if start_chunk_id is None else chunk_index[start_chunk_id]
+    end_index = (len(chunks) - 1) if end_chunk_id is None else chunk_index[end_chunk_id]
+    if end_index < start_index:
+        raise ValueError("end chunk must not precede start chunk")
+
+    selected = chunks[start_index:end_index + 1]
+    window_start = selected[0].start if start_time is None else max(selected[0].start, start_time)
+    window_end = max(chunk.start + chunk.duration for chunk in selected) if end_time is None else min(
+        max(chunk.start + chunk.duration for chunk in selected),
+        end_time,
+    )
+    if window_end <= window_start:
+        raise ValueError("render window must have positive duration")
+
+    intersecting = tuple(
+        chunk
+        for chunk in selected
+        if (chunk.start < window_end) and ((chunk.start + chunk.duration) > window_start)
+    )
+    if not intersecting:
+        raise ValueError("render window does not include any speaker chunks")
+    return intersecting, window_start, window_end
+
+
 class SpeechBackend(ABC):
     name = "speech-backend"
 
@@ -304,18 +352,39 @@ class SpeechBackend(ABC):
         self.time_step = float(time_step)
         logger.debug("Initialized backend %s with time_step=%s", self.name, self.time_step)
 
-    @abstractmethod
-    def render_chunk(
+    def _render_chunk_controls(
         self,
         vocal_motor: VocalMotor,
         chunk: VocalMotorChunk,
         *,
         sample_times: tuple[float, ...] | None = None,
     ) -> ChunkRenderResult:
-        raise NotImplementedError
+        local_times = sample_times or uniform_sample_times(chunk.duration, self.time_step)
+        channels = evaluate_chunk_channels(vocal_motor, chunk, local_times)
+        clacks = tuple(
+            ClackRenderEvent(
+                speaker_id=chunk.speaker,
+                chunk_id=chunk.id,
+                absolute_t=chunk.start + clack.t,
+                local_t=clack.t,
+                closure_drive=clack.closure_drive,
+            )
+            for clack in chunk.channels.jaw.clacks
+        )
+        return ChunkRenderResult(
+            backend_name=self.name,
+            speaker_id=chunk.speaker,
+            chunk_id=chunk.id,
+            start=chunk.start,
+            duration=chunk.duration,
+            time_step=self.time_step,
+            sample_times=local_times,
+            channels=channels,
+            clacks=clacks,
+        )
 
     @abstractmethod
-    def render_chunk_audio(
+    def _render_chunk_audio(
         self,
         vocal_motor: VocalMotor,
         chunk: VocalMotorChunk,
@@ -329,30 +398,51 @@ class SpeechBackend(ABC):
         self,
         vocal_motor: VocalMotor,
         speaker_id: str,
+        *,
+        start_chunk_id: str | None = None,
+        end_chunk_id: str | None = None,
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> SpeakerRenderResult:
-        chunks = tuple(chunk for chunk in sorted(vocal_motor.chunks, key=lambda item: item.start) if chunk.speaker == speaker_id)
+        chunks = _speaker_chunks(vocal_motor, speaker_id)
         if not chunks:
             logger.error("Requested speaker render for missing speaker=%s", speaker_id)
             raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
+        chunks, window_start, window_end = _select_speaker_window(
+            chunks,
+            start_chunk_id=start_chunk_id,
+            end_chunk_id=end_chunk_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
 
         logger.info("Rendering speaker control timeline for speaker=%s chunks=%d", speaker_id, len(chunks))
-        rendered_chunks = tuple(self.render_chunk(vocal_motor, chunk) for chunk in chunks)
-        absolute_end = max(chunk.start + chunk.duration for chunk in chunks)
-        sample_times = uniform_sample_times(absolute_end, self.time_step)
+        rendered_chunks = tuple(self._render_chunk_controls(vocal_motor, chunk) for chunk in chunks)
+        duration = window_end - window_start
+        sample_times = uniform_sample_times(duration, self.time_step)
         channel_samples = {channel_name: [0.0] * len(sample_times) for channel_name in CHANNEL_NAMES}
 
         clack_events: list[ClackRenderEvent] = []
         for render in rendered_chunks:
-            clack_events.extend(render.clacks)
+            clack_events.extend(
+                clack for clack in render.clacks if window_start <= clack.absolute_t <= window_end
+            )
             for local_index, local_t in enumerate(render.sample_times):
-                absolute_t = min(absolute_end, render.start + local_t)
-                absolute_index = min(len(sample_times) - 1, int(round(absolute_t / self.time_step)))
+                absolute_t = min(window_end, render.start + local_t)
+                if absolute_t < window_start:
+                    continue
+                absolute_index = min(
+                    len(sample_times) - 1,
+                    int(round((absolute_t - window_start) / self.time_step)),
+                )
                 for channel_name, series in render.channels.items():
                     channel_samples[channel_name][absolute_index] = series[local_index]
 
         return SpeakerRenderResult(
             backend_name=self.name,
             speaker_id=speaker_id,
+            start=window_start,
+            duration=duration,
             time_step=self.time_step,
             sample_times=sample_times,
             channels={channel_name: tuple(series) for channel_name, series in channel_samples.items()},
@@ -380,15 +470,22 @@ class SpeechBackend(ABC):
         *,
         sample_rate: int = 16000,
         output_wav_path: str | Path | None = None,
+        start_chunk_id: str | None = None,
+        end_chunk_id: str | None = None,
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> SpeakerAudioRenderResult:
-        chunks = tuple(
-            chunk
-            for chunk in sorted(vocal_motor.chunks, key=lambda item: item.start)
-            if chunk.speaker == speaker_id
-        )
+        chunks = _speaker_chunks(vocal_motor, speaker_id)
         if not chunks:
             logger.error("Requested speaker audio render for missing speaker=%s", speaker_id)
             raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
+        chunks, window_start, window_end = _select_speaker_window(
+            chunks,
+            start_chunk_id=start_chunk_id,
+            end_chunk_id=end_chunk_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
 
         logger.info(
             "Rendering speaker audio for speaker=%s chunks=%d sample_rate=%d",
@@ -397,15 +494,15 @@ class SpeechBackend(ABC):
             sample_rate,
         )
         rendered_chunks = tuple(
-            self.render_chunk_audio(vocal_motor, chunk, sample_rate=sample_rate)
+            self._render_chunk_audio(vocal_motor, chunk, sample_rate=sample_rate)
             for chunk in chunks
         )
-        total_duration = max(chunk.start + chunk.duration for chunk in chunks)
+        total_duration = window_end - window_start
         total_length = max(1, int(round(total_duration * sample_rate)))
         samples = _mix_samples(
             total_length,
             [
-                (int(round(chunk.start * sample_rate)), render.samples)
+                (int(round((chunk.start - window_start) * sample_rate)), render.samples)
                 for chunk, render in zip(chunks, rendered_chunks, strict=True)
             ],
         )
@@ -416,11 +513,18 @@ class SpeechBackend(ABC):
         return SpeakerAudioRenderResult(
             backend_name=self.name,
             speaker_id=speaker_id,
+            start=window_start,
+            duration=total_duration,
             sample_rate=sample_rate,
             samples=samples,
             clacks=tuple(
                 sorted(
-                    [clack for render in rendered_chunks for clack in render.clacks],
+                    [
+                        clack
+                        for render in rendered_chunks
+                        for clack in render.clacks
+                        if window_start <= clack.absolute_t <= window_end
+                    ],
                     key=lambda item: item.absolute_t,
                 )
             ),

@@ -75,5 +75,11 @@
       "damping_scale": 0.9,
       "contact_width_ms": 7.5
     }
+  },
+  "breath_profile": {
+    "cadence_s": 2.8,
+    "volume": 0.12,
+    "section_s": 0.16,
+    "nasal_fraction": 0.22
   }
 }
