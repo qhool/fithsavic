@@ -469,6 +469,24 @@ def _line_timing_overrides(
     if not isinstance(timing_map, dict):
         return defaults
 
+    def apply_profile(profile: dict[str, object], current: dict[str, int]) -> dict[str, int]:
+        out = current.copy()
+        for key in defaults:
+            if key in profile:
+                out[key] = int(profile[key])
+        if "rate_scale" in profile:
+            scale = float(profile["rate_scale"])
+            if scale > 0:
+                for key in defaults:
+                    out[key] = max(1, int(round(out[key] * scale)))
+        return out
+
+    default_profile = timing_map.get("default")
+    if default_profile is None:
+        default_profile = timing_map.get("*")
+    if isinstance(default_profile, dict):
+        defaults = apply_profile(default_profile, defaults)
+
     direction = line.direction
     if not direction:
         return defaults
@@ -479,16 +497,7 @@ def _line_timing_overrides(
     if not isinstance(profile, dict):
         return defaults
 
-    out = defaults.copy()
-    for key in defaults:
-        if key in profile:
-            out[key] = int(profile[key])
-    if "rate_scale" in profile:
-        scale = float(profile["rate_scale"])
-        if scale > 0:
-            for key in defaults:
-                out[key] = max(1, int(round(out[key] * scale)))
-    return out
+    return apply_profile(profile, defaults)
 
 
 def _speaker_output(

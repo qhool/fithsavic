@@ -80,6 +80,17 @@ def test_sample_dialogue_parsing_and_score_generation_end_to_end():
     assert validated.format == "fither-score-v2"
 
 
+def test_sample_dialogue_speaker_refs_resolve_with_source_path():
+    sample_path = Path(__file__).resolve().parents[2] / "examples" / "sample_dialogue.fir"
+    dialogue_text = sample_path.read_text(encoding="utf-8")
+
+    parsed = parse_dialogue(dialogue_text, source_path=sample_path)
+    score = generate_score_from_parsed_dialogue(parsed)
+
+    assert score.speakers["S1"].name == "Older Adult"
+    assert score.speakers["S2"].name == "Child"
+
+
 def test_speaker_defaults_are_timbre_register_and_tune_distinct():
     score = generate_score_from_dialogue_text("S1: k\nS2: q")
     s1 = score.speakers["S1"]
@@ -120,6 +131,28 @@ S1: k q
     assert c1.duration == pytest.approx((2 * 240 + 40) * sec_per_tick)
     assert c2.duration == pytest.approx((2 * 150 + 12) * sec_per_tick)
     assert c2.start == pytest.approx(c1.start + c1.duration + 120 * sec_per_tick)
+
+
+@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
+def test_default_timing_profile_from_front_matter():
+    dialogue = """---
+speech_timing:
+  default:
+    syllable_duration_ticks: 300
+    word_gap_ticks: 24
+    line_gap_ticks: 180
+    speaker_change_gap_ticks: 420
+---
+S1: k q
+S2: k q
+"""
+    score = generate_score_from_dialogue_text(dialogue)
+    c1, c2 = score.chunks
+    default_options = ScoreGenerationOptions()
+    sec_per_tick = 60.0 / (default_options.tempo_bpm * default_options.ticks_per_beat)
+
+    assert c1.duration == pytest.approx((2 * 300 + 24) * sec_per_tick)
+    assert c2.start == pytest.approx(c1.start + c1.duration + 420 * sec_per_tick)
 
 
 def test_generator_can_emit_external_speaker_reference():

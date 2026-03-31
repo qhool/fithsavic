@@ -229,9 +229,19 @@ def cluster_specs_from_data(data: object) -> list[ClusterSpec]:
 
 def _resolve_import_path(path: str, *, base_dir: str | Path | None = None) -> Path:
     resolved = Path(path)
-    if not resolved.is_absolute() and base_dir is not None:
-        resolved = Path(base_dir) / resolved
-    return resolved
+    if resolved.is_absolute() or base_dir is None:
+        return resolved
+
+    base_path = Path(base_dir)
+    candidates = [base_path / resolved]
+    candidates.extend(parent / resolved for parent in base_path.parents)
+    candidates.append(resolved)
+
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+
+    return candidates[0]
 
 
 def load_speaker_definitions_file(

@@ -3,7 +3,7 @@
   "name": "Older Adult",
   "channel": 1,
   "instrument": "oboe",
-  "base_register_midi": 60,
+  "base_register_midi": 55,
   "characteristic_tune": {
     "class": "MOZART-LIKE-ELDER",
     "contour": "rise-fall",
@@ -40,12 +40,12 @@
   },
   "pitch_mapping": {
     "shared_tension": {
-      "offset": 0.5,
-      "degree_scale": 0.055,
-      "octave_scale": 0.11,
-      "alter_scale": 0.03,
-      "clamp_min": 0.08,
-      "clamp_max": 0.95
+      "offset": 0.46,
+      "degree_scale": 0.03,
+      "octave_scale": 0.07,
+      "alter_scale": 0.02,
+      "clamp_min": 0.12,
+      "clamp_max": 0.82
     }
   },
   "source_control_mapping": {
