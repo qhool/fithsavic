@@ -1,4 +1,5 @@
 from pathlib import Path
+import io
 import json
 import shutil
 import subprocess
@@ -140,9 +141,19 @@ def test_firtool_render_uses_fenicsx_backend_by_default(monkeypatch, tmp_path: P
             output_wav_path=None,
             output_parts_dir=None,
             keep_chunk_wavs=False,
+            progress_callback=None,
         ):
             assert vocal_motor.chunks
             assert keep_chunk_wavs is False
+            if progress_callback is not None:
+                progress_callback(
+                    firtool_module.ProgressUpdate(
+                        stage="render",
+                        percent=100.0,
+                        absolute="1/1 speakers",
+                        detail="S1",
+                    )
+                )
             if output_wav_path is not None:
                 _write_silent_wav(Path(output_wav_path))
             speaker_wav_path = None
@@ -161,10 +172,16 @@ def test_firtool_render_uses_fenicsx_backend_by_default(monkeypatch, tmp_path: P
 
     monkeypatch.setattr(firtool_module, "FenicsxPythonBackend", DummyFenicsxBackend)
     monkeypatch.setattr(firtool_module, "render_wav_to_mp3", _fake_mp3)
+    progress_stream = io.StringIO()
+    monkeypatch.setattr(firtool_module.sys, "stdout", progress_stream)
 
     result = firtool_module.main(["render", str(input_path), "--out-dir", str(out_dir)])
 
     assert result == 0
+    output_text = progress_stream.getvalue()
+    assert "score" in output_text
+    assert "vocal-motor" in output_text
+    assert "render" in output_text
     expected = [
         out_dir / "tiny.score.json",
         out_dir / "tiny.vocal_motor.json",

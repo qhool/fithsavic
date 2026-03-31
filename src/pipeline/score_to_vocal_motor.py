@@ -32,6 +32,7 @@ from src.core.speech_models import (
     VocalMotorClackEvent,
     VocalMotorChunk,
 )
+from src.progress import ProgressCallback, emit_progress
 
 
 FILTER_SYMBOL = sp.Symbol("x", real=True)
@@ -694,7 +695,12 @@ def _apply_transforms(state: TransformState) -> dict[str, dict[str, Signal]]:
     return {transform.target: transform.apply(state) for transform in STANDARD_SIGNAL_TRANSFORMS}
 
 
-def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions | None = None):
+def translate_score_to_vocal_motor(
+    score,
+    *,
+    options: ScoreToVocalMotorOptions | None = None,
+    progress_callback: ProgressCallback | None = None,
+):
     options = options or ScoreToVocalMotorOptions()
     runtime_score = Score.from_schema(score) if not isinstance(score, Score) else score
     context = runtime_score.expression_context
@@ -706,6 +712,14 @@ def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions |
 
     chunks: list[VocalMotorChunk] = []
     breath_candidates: dict[str, list[tuple[float, float]]] = {}
+    total_chunks = max(1, len(runtime_score.chunks))
+    emit_progress(
+        progress_callback,
+        stage="vocal-motor",
+        percent=0.0,
+        absolute=f"0/{total_chunks} chunks",
+        detail="initializing",
+    )
     for chunk in runtime_score.chunks:
         speaker = speakers[chunk.speaker] if isinstance(speakers, dict) else Speaker.create(id=chunk.speaker)
         if options.upper_note_side == "left":
@@ -758,6 +772,13 @@ def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions |
                 breaths=[],
             )
         )
+        emit_progress(
+            progress_callback,
+            stage="vocal-motor",
+            percent=(100.0 * len(chunks) / total_chunks),
+            absolute=f"{len(chunks)}/{total_chunks} chunks",
+            detail=f"{chunk.speaker} {chunk.id}",
+        )
 
     _assign_breaths_to_chunks(
         chunks,
@@ -768,6 +789,13 @@ def translate_score_to_vocal_motor(score, *, options: ScoreToVocalMotorOptions |
     chunks = _insert_breath_gap_chunks(
         chunks,
         speakers=speakers,
+    )
+    emit_progress(
+        progress_callback,
+        stage="vocal-motor",
+        percent=100.0,
+        absolute=f"{len(runtime_score.chunks)}/{total_chunks} chunks",
+        detail=f"{len(chunks)} vocal chunks",
     )
 
     return VocalMotor(

@@ -9,6 +9,7 @@ import wave
 
 from src.core.speech_models import Signal, VocalMotor, VocalMotorChunk
 from src.logging_utils import get_logger
+from src.progress import ProgressCallback, emit_progress
 
 
 logger = get_logger(__name__)
@@ -403,6 +404,7 @@ class SpeechBackend(ABC):
         end_chunk_id: str | None = None,
         start_time: float | None = None,
         end_time: float | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> SpeakerRenderResult:
         chunks = _speaker_chunks(vocal_motor, speaker_id)
         if not chunks:
@@ -417,7 +419,21 @@ class SpeechBackend(ABC):
         )
 
         logger.info("Rendering speaker control timeline for speaker=%s chunks=%d", speaker_id, len(chunks))
+        emit_progress(
+            progress_callback,
+            stage="render-controls",
+            percent=0.0,
+            absolute=f"0/{len(chunks)} chunks",
+            detail=speaker_id,
+        )
         rendered_chunks = tuple(self._render_chunk_controls(vocal_motor, chunk) for chunk in chunks)
+        emit_progress(
+            progress_callback,
+            stage="render-controls",
+            percent=100.0,
+            absolute=f"{len(chunks)}/{len(chunks)} chunks",
+            detail=speaker_id,
+        )
         duration = window_end - window_start
         sample_times = uniform_sample_times(duration, self.time_step)
         channel_samples = {channel_name: [0.0] * len(sample_times) for channel_name in CHANNEL_NAMES}
@@ -474,6 +490,7 @@ class SpeechBackend(ABC):
         end_chunk_id: str | None = None,
         start_time: float | None = None,
         end_time: float | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> SpeakerAudioRenderResult:
         chunks = _speaker_chunks(vocal_motor, speaker_id)
         if not chunks:
@@ -493,9 +510,23 @@ class SpeechBackend(ABC):
             len(chunks),
             sample_rate,
         )
+        emit_progress(
+            progress_callback,
+            stage="render-audio",
+            percent=0.0,
+            absolute=f"0/{len(chunks)} chunks",
+            detail=speaker_id,
+        )
         rendered_chunks = tuple(
             self._render_chunk_audio(vocal_motor, chunk, sample_rate=sample_rate)
             for chunk in chunks
+        )
+        emit_progress(
+            progress_callback,
+            stage="render-audio",
+            percent=100.0,
+            absolute=f"{len(chunks)}/{len(chunks)} chunks",
+            detail=speaker_id,
         )
         total_duration = window_end - window_start
         total_length = max(1, int(round(total_duration * sample_rate)))
@@ -540,6 +571,7 @@ class SpeechBackend(ABC):
         output_wav_path: str | Path | None = None,
         output_parts_dir: str | Path | None = None,
         keep_chunk_wavs: bool = False,
+        progress_callback: ProgressCallback | None = None,
     ) -> DocumentAudioRenderResult:
         speaker_ids = tuple(dict.fromkeys(chunk.speaker for chunk in vocal_motor.chunks))
         logger.info(
@@ -547,10 +579,29 @@ class SpeechBackend(ABC):
             len(speaker_ids),
             sample_rate,
         )
-        speakers = {
-            speaker_id: self.render_speaker_audio(vocal_motor, speaker_id, sample_rate=sample_rate)
-            for speaker_id in speaker_ids
-        }
+        total_speakers = max(1, len(speaker_ids))
+        emit_progress(
+            progress_callback,
+            stage="render",
+            percent=0.0,
+            absolute=f"0/{total_speakers} speakers",
+            detail="initializing",
+        )
+        speakers = {}
+        for index, speaker_id in enumerate(speaker_ids, start=1):
+            speakers[speaker_id] = self.render_speaker_audio(
+                vocal_motor,
+                speaker_id,
+                sample_rate=sample_rate,
+                progress_callback=progress_callback,
+            )
+            emit_progress(
+                progress_callback,
+                stage="render",
+                percent=(100.0 * index / total_speakers),
+                absolute=f"{index}/{total_speakers} speakers",
+                detail=speaker_id,
+            )
         parts_dir = Path(output_parts_dir) if output_parts_dir is not None else None
         if parts_dir is not None:
             parts_dir.mkdir(parents=True, exist_ok=True)

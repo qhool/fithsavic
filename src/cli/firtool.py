@@ -6,6 +6,7 @@ import glob
 import os
 from pathlib import Path
 import sys
+import time
 from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +25,7 @@ from src.core.romanization import Dialogue, DialogueLine, parse_dialogue, parse_
 from src.core.speech_models import SpeakerFileRef, load_score_file
 from src.pipeline.score_generation import generate_score_from_parsed_dialogue
 from src.pipeline.score_to_vocal_motor import translate_score_to_vocal_motor
+from src.progress import ProgressCallback, ProgressUpdate
 from src.schemas.score import FitherScoreV2Data
 from src.writing.dsl import parse_dsl
 from src.writing.glyph_projection import dialogue_ast_to_clusters, romanization_ast_to_clusters
@@ -76,13 +78,50 @@ def _layout_from_metadata(
     return layout_glyphs(clusters)
 
 
-def _score_from_fir(input_path: Path):
+class _ProgressDisplay:
+    def __init__(self, label: str, *, stream=None) -> None:
+        self.label = label
+        self.stream = stream or sys.stdout
+        self._isatty = hasattr(self.stream, "isatty") and self.stream.isatty()
+        self._last_render_len = 0
+        self._last_key: tuple[str, str, str] | None = None
+        self._last_emit = 0.0
+
+    def __call__(self, update: ProgressUpdate) -> None:
+        bar_width = 24
+        filled = max(0, min(bar_width, int(round((update.percent / 100.0) * bar_width))))
+        bar = ("#" * filled) + ("-" * (bar_width - filled))
+        detail = f"  {update.detail}" if update.detail else ""
+        line = (
+            f"{self.label:<18} {update.stage:<12} "
+            f"[{bar}] {update.percent:6.1f}%  {update.absolute}{detail}"
+        )
+        key = (update.stage, update.absolute, update.detail)
+        now = time.monotonic()
+        if self._isatty:
+            padded = line.ljust(max(self._last_render_len, len(line)))
+            print(f"\r{padded}", end="", file=self.stream, flush=True)
+            self._last_render_len = len(padded)
+        else:
+            if key == self._last_key and (now - self._last_emit) < 0.1 and update.percent < 100.0:
+                return
+            print(line, file=self.stream, flush=True)
+            self._last_emit = now
+            self._last_key = key
+
+    def finish(self) -> None:
+        if self._isatty and self._last_render_len:
+            print(file=self.stream, flush=True)
+            self._last_render_len = 0
+
+
+def _score_from_fir(input_path: Path, *, progress_callback: ProgressCallback | None = None):
     source = input_path.read_text(encoding="utf-8")
     metadata: Dict[str, Any] | None = None
     try:
         dialogue_ast = parse_dialogue(source, source_path=input_path)
         metadata = dialogue_ast.metadata
-        score = generate_score_from_parsed_dialogue(dialogue_ast)
+        score = generate_score_from_parsed_dialogue(dialogue_ast, progress_callback=progress_callback)
         clusters = dialogue_ast_to_clusters(dialogue_ast)
         return score, clusters, metadata
     except ValueError as exc:
@@ -101,7 +140,7 @@ def _score_from_fir(input_path: Path):
             ],
             source_path=str(input_path),
         )
-        score = generate_score_from_parsed_dialogue(dialogue_ast)
+        score = generate_score_from_parsed_dialogue(dialogue_ast, progress_callback=progress_callback)
         clusters = romanization_ast_to_clusters(roman_ast)
         return score, clusters, metadata
 
@@ -272,6 +311,7 @@ def _render_one_fenicsx(
     audio_options: AudioRenderOptions,
     *,
     fenicsx_python: str | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     wav_path = out_dir / f"{stem}.wav"
@@ -285,6 +325,7 @@ def _render_one_fenicsx(
         sample_rate=audio_options.sample_rate,
         output_wav_path=wav_path,
         output_parts_dir=tracks_dir,
+        progress_callback=progress_callback,
     )
     print(f"Wrote {wav_path}")
 
@@ -432,7 +473,8 @@ def main(argv: list[str] | None = None) -> int:
             mp3_quality=args.mp3_quality,
         )
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
-            score, clusters, metadata = _score_from_fir(input_path)
+            progress = _ProgressDisplay(input_path.stem)
+            score, clusters, metadata = _score_from_fir(input_path, progress_callback=progress)
             speaker_ref_path = _dialogue_speaker_ref_path(
                 metadata,
                 source_base_dir=input_path.parent,
@@ -445,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
                 embed_speakers=args.embed_speakers,
                 speaker_ref_path=speaker_ref_path,
             )
-            control = translate_score_to_vocal_motor(score)
+            control = translate_score_to_vocal_motor(score, progress_callback=progress)
             _write_vocal_motor_json(
                 control,
                 out_dir,
@@ -472,13 +514,16 @@ def main(argv: list[str] | None = None) -> int:
                     out_dir,
                     audio_options,
                     fenicsx_python=args.fenicsx_python,
+                    progress_callback=progress,
                 )
+            progress.finish()
         return 0
 
     if args.command == "score":
         out_dir = Path(args.out_dir)
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
-            score, clusters, metadata = _score_from_fir(input_path)
+            progress = _ProgressDisplay(input_path.stem)
+            score, clusters, metadata = _score_from_fir(input_path, progress_callback=progress)
             _write_score_json(
                 score,
                 out_dir,
@@ -491,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
             )
             _write_score_svg(clusters, metadata, out_dir, input_path.stem)
+            progress.finish()
         return 0
 
     if args.command == "vocal-motor":
@@ -498,8 +544,9 @@ def main(argv: list[str] | None = None) -> int:
         inputs = _resolve_inputs(args.inputs)
         for input_path in inputs:
             speaker_ref_path: str | None = None
+            progress = _ProgressDisplay(input_path.stem.removesuffix(".score.json"))
             if input_path.suffix.lower() == ".fir":
-                score, _, metadata = _score_from_fir(input_path)
+                score, _, metadata = _score_from_fir(input_path, progress_callback=progress)
                 speaker_ref_path = _dialogue_speaker_ref_path(
                     metadata,
                     source_base_dir=input_path.parent,
@@ -516,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 raise ValueError(f"Only .fir or .score.json inputs are supported: {input_path}")
 
-            control = translate_score_to_vocal_motor(score)
+            control = translate_score_to_vocal_motor(score, progress_callback=progress)
             _write_vocal_motor_json(
                 control,
                 out_dir,
@@ -524,6 +571,7 @@ def main(argv: list[str] | None = None) -> int:
                 embed_speakers=args.embed_speakers,
                 speaker_ref_path=speaker_ref_path,
             )
+            progress.finish()
         return 0
 
     if args.command == "writing":

@@ -13,6 +13,7 @@ import wave
 
 from src.core.speech_models import Speaker, VocalMotor, VocalMotorChunk
 from src.logging_utils import get_logger
+from src.progress import ProgressCallback, emit_progress
 from src.speech.backends.base import (
     CHANNEL_NAMES,
     ChunkAudioRenderResult,
@@ -406,6 +407,7 @@ class FenicsxPythonBackend(SpeechBackend):
         end_chunk_id: str | None = None,
         start_time: float | None = None,
         end_time: float | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> SpeakerAudioRenderResult:
         if sample_rate <= 0:
             logger.error("Invalid speaker audio sample rate=%s for speaker=%s", sample_rate, speaker_id)
@@ -432,12 +434,20 @@ class FenicsxPythonBackend(SpeechBackend):
             sample_rate,
             total_duration,
         )
+        total_chunks = max(1, len(chunks))
+        emit_progress(
+            progress_callback,
+            stage="render-audio",
+            percent=0.0,
+            absolute=f"0/{total_chunks} chunks",
+            detail=speaker_id,
+        )
 
         channels = {channel_name: [0.0] * total_length for channel_name in CHANNEL_NAMES}
         clacks: list[ClackRenderEvent] = []
         breaths: list[dict[str, float]] = []
         chunk_ranges: list[tuple[VocalMotorChunk, float, float, int, int]] = []
-        for chunk in chunks:
+        for index, chunk in enumerate(chunks, start=1):
             chunk_window_start = max(window_start, chunk.start)
             chunk_window_end = min(window_end, chunk.start + chunk.duration)
             if chunk_window_end <= chunk_window_start:
@@ -476,6 +486,13 @@ class FenicsxPythonBackend(SpeechBackend):
                 for breath in chunk.breaths
                 if (chunk.start + breath.start) < window_end
                 and ((chunk.start + breath.start + breath.duration) > window_start)
+            )
+            emit_progress(
+                progress_callback,
+                stage="render-audio",
+                percent=(100.0 * index / total_chunks),
+                absolute=f"{index}/{total_chunks} chunks",
+                detail=f"{speaker_id} {chunk.id}",
             )
 
         payload = {

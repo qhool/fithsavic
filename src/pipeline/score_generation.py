@@ -32,6 +32,7 @@ from src.core.speech_models import (
     load_speaker_definitions_file,
     width_class_semitones,
 )
+from src.progress import ProgressCallback, emit_progress
 from src.speech.tune_variation import TuneVariationProfile, vary_tune
 
 
@@ -554,7 +555,10 @@ def _build_romanization_subtitles(
 
 
 def generate_score_from_parsed_dialogue(
-    dialogue: Dialogue | Dict[str, Any], options: ScoreGenerationOptions | None = None
+    dialogue: Dialogue | Dict[str, Any],
+    options: ScoreGenerationOptions | None = None,
+    *,
+    progress_callback: ProgressCallback | None = None,
 ) -> Score:
     dialogue = Dialogue.from_data(dialogue)
     options = options or ScoreGenerationOptions()
@@ -567,6 +571,14 @@ def generate_score_from_parsed_dialogue(
         )
     speakers = _build_speakers(dialogue, options)
     sec_per_tick = 60.0 / (options.tempo_bpm * options.ticks_per_beat)
+    total_lines = max(1, len(dialogue.lines))
+    emit_progress(
+        progress_callback,
+        stage="score",
+        percent=0.0,
+        absolute=f"0/{total_lines} lines",
+        detail="initializing",
+    )
 
     chunks: list[ScoreChunk] = []
     start_tick = 0
@@ -701,6 +713,13 @@ def generate_score_from_parsed_dialogue(
                 provenance=None,
             )
         )
+        emit_progress(
+            progress_callback,
+            stage="score",
+            percent=(100.0 * (idx + 1) / total_lines),
+            absolute=f"{idx + 1}/{total_lines} lines",
+            detail=f"{line.speaker} u{idx + 1}",
+        )
 
         if idx < len(dialogue.lines) - 1:
             next_speaker = dialogue.lines[idx + 1].speaker
@@ -713,7 +732,7 @@ def generate_score_from_parsed_dialogue(
             gap_ticks = 0
         start_tick += duration_ticks + gap_ticks
 
-    return Score(
+    score = Score(
         global_=ScoreGlobal(
             scale=EqualScale(
                 kind="equal",
@@ -725,6 +744,14 @@ def generate_score_from_parsed_dialogue(
         speakers=_speaker_output(speakers, options),
         chunks=chunks,
     )
+    emit_progress(
+        progress_callback,
+        stage="score",
+        percent=100.0,
+        absolute=f"{total_lines}/{total_lines} lines",
+        detail=f"{len(chunks)} chunks",
+    )
+    return score
 
 
 def generate_score_from_dialogue_text(
