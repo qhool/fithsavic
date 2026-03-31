@@ -343,6 +343,18 @@ def _select_speaker_window(
     return intersecting, window_start, window_end
 
 
+def _speaker_render_window_duration(chunks: tuple[VocalMotorChunk, ...]) -> float:
+    if not chunks:
+        return 0.0
+    start = min(chunk.start for chunk in chunks)
+    end = max(chunk.start + chunk.duration for chunk in chunks)
+    return max(0.0, end - start)
+
+
+def _speaker_stage_task_id(stage: str, speaker_id: str) -> str:
+    return f"{stage}:{speaker_id}"
+
+
 class SpeechBackend(ABC):
     name = "speech-backend"
 
@@ -582,30 +594,78 @@ class SpeechBackend(ABC):
             sample_rate,
         )
         total_speakers = max(1, len(speaker_ids))
+        speaker_weights = {
+            speaker_id: max(1e-9, _speaker_render_window_duration(_speaker_chunks(vocal_motor, speaker_id)))
+            for speaker_id in speaker_ids
+        }
+        total_weight = sum(speaker_weights.values()) or float(total_speakers)
+        stage_weights = {
+            "assemble-audio": 0.18,
+            "solve-audio": 0.76,
+            "finalize-audio": 0.06,
+        }
+        speaker_stage_progress = {
+            speaker_id: {stage_name: 0.0 for stage_name in stage_weights}
+            for speaker_id in speaker_ids
+        }
+        total_speaker_steps = max(1, len(speaker_ids) * len(stage_weights))
+
+        def _emit_render_rollup(detail: str) -> None:
+            weighted = 0.0
+            completed_steps = 0
+            for current_speaker_id in speaker_ids:
+                weighted += speaker_weights[current_speaker_id] * sum(
+                    stage_weights[stage_name]
+                    * (speaker_stage_progress[current_speaker_id][stage_name] / 100.0)
+                    for stage_name in stage_weights
+                )
+                completed_steps += sum(
+                    1
+                    for stage_name in stage_weights
+                    if speaker_stage_progress[current_speaker_id][stage_name] >= 100.0
+                )
+            emit_progress(
+                progress_callback,
+                task_id="render:document",
+                stage="render",
+                percent=(100.0 * weighted / total_weight),
+                absolute=f"{completed_steps}/{total_speaker_steps} speaker steps",
+                detail=detail,
+            )
+
+        def _document_progress(update: object) -> None:
+            if progress_callback is None:
+                return
+            progress_callback(update)
+            if not hasattr(update, "task_id") or not hasattr(update, "stage"):
+                return
+            stage_name = str(update.stage)
+            if stage_name not in stage_weights:
+                return
+            task_id = str(update.task_id or stage_name)
+            for speaker_id in speaker_ids:
+                if task_id == _speaker_stage_task_id(stage_name, speaker_id):
+                    speaker_stage_progress[speaker_id][stage_name] = float(update.percent)
+                    _emit_render_rollup(f"{speaker_id} {stage_name}")
+                    break
+
         emit_progress(
             progress_callback,
             task_id="render:document",
             stage="render",
             percent=0.0,
-            absolute=f"0/{total_speakers} speakers",
+            absolute=f"0/{total_speaker_steps} speaker steps",
             detail="initializing",
         )
         speakers = {}
-        for index, speaker_id in enumerate(speaker_ids, start=1):
+        for speaker_id in speaker_ids:
             speakers[speaker_id] = self.render_speaker_audio(
                 vocal_motor,
                 speaker_id,
                 sample_rate=sample_rate,
-                progress_callback=progress_callback,
+                progress_callback=_document_progress,
             )
-            emit_progress(
-                progress_callback,
-                task_id="render:document",
-                stage="render",
-                percent=(100.0 * index / total_speakers),
-                absolute=f"{index}/{total_speakers} speakers",
-                detail=speaker_id,
-            )
+        _emit_render_rollup("speakers complete")
         parts_dir = Path(output_parts_dir) if output_parts_dir is not None else None
         if parts_dir is not None:
             parts_dir.mkdir(parents=True, exist_ok=True)

@@ -38,8 +38,7 @@ def test_progress_display_redraws_multiple_active_lines_for_tty_stream():
     assert "\x1b[1A" in second
     assert "\x1b[2K" in second
     assert second.count("solve-audio") >= 2
-    assert "S1 completed" in second
-    assert "S2 solving" in second
+    assert second.rfind("S1 completed") < second.rfind("S2 solving")
 
     display.finish()
     finished = stream.getvalue()
