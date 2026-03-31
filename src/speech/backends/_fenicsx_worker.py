@@ -15,7 +15,10 @@ import ufl
 
 from src.logging_utils import get_logger
 from src.speech.backends.acoustic_signal import (
+    AmplifierOrganSettings,
     ClackSynthesisSettings,
+    NORMALIZED_AUDIO_PEAK,
+    apply_resonator,
     base_syrinx_frequencies,
     radiated_audio_from_pressure,
     synthesize_clack_burst,
@@ -76,6 +79,17 @@ class SpeakerClackRenderSettings:
     synthesis: ClackSynthesisSettings
 
 
+@dataclass(frozen=True)
+class SpeakerAcousticProfile:
+    tract_length_scale: float = 1.0
+    wave_speed_scale: float = 1.0
+    damping_scale: float = 1.0
+    source_gain_scale: float = 1.0
+    source_position_ratio: float | None = None
+    readout_position_ratio: float | None = None
+    amplifier_organ: AmplifierOrganSettings | None = None
+
+
 def _build_clack_signal(
     length: int,
     sample_rate: int,
@@ -129,10 +143,16 @@ def _build_breath_signal(
     return signal
 
 
-def _speaker_scales(payload: dict[str, object]) -> tuple[float, SpeakerClackRenderSettings]:
+def _speaker_scales(
+    payload: dict[str, object],
+) -> tuple[float, SpeakerClackRenderSettings, SpeakerAcousticProfile]:
     speaker = payload.get("speaker")
     if not isinstance(speaker, dict):
-        return 1.0, SpeakerClackRenderSettings(synthesis=ClackSynthesisSettings())
+        return (
+            1.0,
+            SpeakerClackRenderSettings(synthesis=ClackSynthesisSettings()),
+            SpeakerAcousticProfile(),
+        )
     whistle = speaker.get("whistle_timbre")
     clack_profile = speaker.get("clack_profile")
     clack_timbre = speaker.get("clack_timbre")
@@ -143,6 +163,7 @@ def _speaker_scales(payload: dict[str, object]) -> tuple[float, SpeakerClackRend
     hard_width_ms = 8.0
     soft_damping_scale = 1.0
     hard_damping_scale = 0.85
+    acoustic_profile = SpeakerAcousticProfile()
     if isinstance(whistle, dict):
         vibrato_cents = float(whistle.get("vibrato_cents") or 0.0)
         whistle_gain += min(0.25, max(0.0, vibrato_cents) / 400.0)
@@ -162,6 +183,32 @@ def _speaker_scales(payload: dict[str, object]) -> tuple[float, SpeakerClackRend
                 hard_width_ms = float(hard["contact_width_ms"])
             if hard.get("damping_scale") is not None:
                 hard_damping_scale = float(hard["damping_scale"])
+    acoustic = speaker.get("acoustic_profile")
+    if isinstance(acoustic, dict):
+        tract_length_scale = float(acoustic.get("tract_length_scale") or 1.0)
+        wave_speed_scale = float(acoustic.get("wave_speed_scale") or 1.0)
+        damping_scale = float(acoustic.get("damping_scale") or 1.0)
+        source_gain_scale = 10.0 ** (float(acoustic.get("source_gain_db") or 0.0) / 20.0)
+        source_position_ratio = acoustic.get("source_position_ratio")
+        readout_position_ratio = acoustic.get("readout_position_ratio")
+        amplifier_organ = acoustic.get("amplifier_organ")
+        organ_settings = None
+        if isinstance(amplifier_organ, dict):
+            organ_settings = AmplifierOrganSettings(
+                resonance_hz=float(amplifier_organ["resonance_hz"]),
+                bandwidth_hz=float(amplifier_organ.get("bandwidth_hz") or 140.0),
+                gain_db=float(amplifier_organ.get("gain_db") or 0.0),
+                mix=float(amplifier_organ.get("mix") or 1.0),
+            )
+        acoustic_profile = SpeakerAcousticProfile(
+            tract_length_scale=max(1e-6, tract_length_scale),
+            wave_speed_scale=max(1e-6, wave_speed_scale),
+            damping_scale=max(1e-6, damping_scale),
+            source_gain_scale=max(1e-6, source_gain_scale),
+            source_position_ratio=None if source_position_ratio is None else float(source_position_ratio),
+            readout_position_ratio=None if readout_position_ratio is None else float(readout_position_ratio),
+            amplifier_organ=organ_settings,
+        )
     return whistle_gain, SpeakerClackRenderSettings(
         synthesis=ClackSynthesisSettings(
             gain=clack_gain,
@@ -171,10 +218,12 @@ def _speaker_scales(payload: dict[str, object]) -> tuple[float, SpeakerClackRend
             soft_damping_scale=soft_damping_scale,
             hard_damping_scale=hard_damping_scale,
         )
-    )
+    ), acoustic_profile
 
 
-def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[str, float]]:
+def _build_source_signal(
+    payload: dict[str, object],
+) -> tuple[np.ndarray, dict[str, float], SpeakerAcousticProfile]:
     sample_rate = int(payload["sample_rate"])
     channels = {
         name: np.array(series, dtype=np.float64)
@@ -183,7 +232,7 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
     length = len(next(iter(channels.values())))
     dt = 1.0 / sample_rate
 
-    whistle_gain, clack_settings = _speaker_scales(payload)
+    whistle_gain, clack_settings, acoustic_profile = _speaker_scales(payload)
     speaker_payload = payload.get("speaker")
     base_register_midi = None
     if isinstance(speaker_payload, dict) and speaker_payload.get("base_register_midi") is not None:
@@ -277,8 +326,11 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
         "left_reference_hz": float(left_reference_hz),
         "right_reference_hz": float(right_reference_hz),
         "tension_to_frequency_exponent": float(TENSION_TO_FREQUENCY_EXPONENT),
+        "tract_length_scale": float(acoustic_profile.tract_length_scale),
+        "damping_scale": float(acoustic_profile.damping_scale),
+        "source_gain_scale": float(acoustic_profile.source_gain_scale),
         **tone_diagnostics,
-    }
+    }, acoustic_profile
 
 
 def _assemble_matrices(num_cells: int, tract_length_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -322,7 +374,7 @@ def _simulate_pressure(
     settings = payload["settings"]
     sample_rate = int(payload["sample_rate"])
     dt = 1.0 / sample_rate
-    source, source_metrics = _build_source_signal(payload)
+    source, source_metrics, acoustic_profile = _build_source_signal(payload)
 
     tract_length_m = float(settings["tract_length_m"])
     num_cells = int(settings["num_cells"])
@@ -333,6 +385,14 @@ def _simulate_pressure(
     source_position_ratio = float(settings["source_position_ratio"])
     readout_position_ratio = float(settings["readout_position_ratio"])
     source_gain = float(settings["source_gain"])
+
+    tract_length_m *= acoustic_profile.tract_length_scale
+    wave_speed *= acoustic_profile.wave_speed_scale
+    source_gain *= acoustic_profile.source_gain_scale
+    if acoustic_profile.source_position_ratio is not None:
+        source_position_ratio = acoustic_profile.source_position_ratio
+    if acoustic_profile.readout_position_ratio is not None:
+        readout_position_ratio = acoustic_profile.readout_position_ratio
 
     mass, stiffness, dof_x = _assemble_matrices(num_cells, tract_length_m)
     aperture = np.array(payload["channels"]["upper_tract.laryngeal_aperture"], dtype=np.float64)
@@ -355,7 +415,9 @@ def _simulate_pressure(
     jaw_series = np.array(payload["channels"]["jaw.position"], dtype=np.float64)
     mean_aperture = float(np.mean(aperture))
     mean_constriction = float(np.mean(0.45 * tongue_series + 0.55 * (1.0 - jaw_series)))
-    damping = damping_base + damping_aperture * (1.0 - mean_aperture) + damping_constriction * mean_constriction
+    damping = acoustic_profile.damping_scale * (
+        damping_base + damping_aperture * (1.0 - mean_aperture) + damping_constriction * mean_constriction
+    )
 
     source_center = tract_length_m * source_position_ratio
     readout_center = tract_length_m * readout_position_ratio
@@ -397,6 +459,15 @@ def _simulate_pressure(
 
     raw_peak = float(np.max(np.abs(output))) if len(output) else 0.0
     radiated = radiated_audio_from_pressure(output, sample_rate)
+    organ_peak = 0.0
+    if acoustic_profile.amplifier_organ is not None:
+        organ = apply_resonator(radiated, sample_rate, acoustic_profile.amplifier_organ)
+        organ_peak = float(np.max(np.abs(organ))) if len(organ) else 0.0
+        organ_gain = 10.0 ** (acoustic_profile.amplifier_organ.gain_db / 20.0)
+        radiated = radiated + (acoustic_profile.amplifier_organ.mix * organ_gain * organ)
+        final_peak = float(np.max(np.abs(radiated))) if len(radiated) else 0.0
+        if final_peak > 1e-9:
+            radiated = NORMALIZED_AUDIO_PEAK * radiated / final_peak
     radiated_peak = float(np.max(np.abs(radiated))) if len(radiated) else 0.0
 
     return radiated, {
@@ -408,6 +479,8 @@ def _simulate_pressure(
         "readout_position_m": readout_center,
         "output_peak_before_radiation": raw_peak,
         "radiated_peak": radiated_peak,
+        "amplifier_organ_peak": organ_peak,
+        "amplifier_organ_present": 1.0 if acoustic_profile.amplifier_organ is not None else 0.0,
         **source_metrics,
     }
 

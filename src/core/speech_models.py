@@ -48,6 +48,8 @@ from src.schemas.score import (
     ScoreGlobalData,
 )
 from src.schemas.speaker import (
+    AcousticProfileData,
+    AmplifierOrganProfileData,
     BreathProfileData,
     CharacteristicTuneData,
     ClackClosureProfileData,
@@ -112,6 +114,8 @@ SourceControlMapping = SourceControlMappingData
 ClackClosureProfile = ClackClosureProfileData
 ClackProfile = ClackProfileData
 BreathProfile = BreathProfileData
+AmplifierOrganProfile = AmplifierOrganProfileData
+AcousticProfile = AcousticProfileData
 SpeakerFileRef = SpeakerDefinitionsFileRefData
 
 BreathSection = BreathSectionData
@@ -722,6 +726,14 @@ class Speaker:
     @breath_profile.setter
     def breath_profile(self, value: BreathProfile | None) -> None:
         self.schema.breath_profile = value
+
+    @property
+    def acoustic_profile(self) -> AcousticProfile | None:
+        return self.schema.acoustic_profile
+
+    @acoustic_profile.setter
+    def acoustic_profile(self, value: AcousticProfile | None) -> None:
+        self.schema.acoustic_profile = value
 
 
 @dataclass

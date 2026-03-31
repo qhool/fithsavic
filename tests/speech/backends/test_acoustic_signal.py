@@ -7,7 +7,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from src.speech.backends.acoustic_signal import (
+    AmplifierOrganSettings,
     ClackSynthesisSettings,
+    NORMALIZED_AUDIO_PEAK,
+    apply_resonator,
     base_syrinx_frequencies,
     midi_to_hz,
     radiated_audio_from_pressure,
@@ -35,7 +38,7 @@ def test_radiated_audio_from_pressure_removes_dc_and_crosses_zero():
     assert float(np.mean(audio)) == np.approx(0.0, abs=5e-2)
     assert float(np.min(audio)) < 0.0
     assert float(np.max(audio)) > 0.0
-    assert float(np.max(np.abs(audio))) <= 0.85 + 1e-6
+    assert float(np.max(np.abs(audio))) <= NORMALIZED_AUDIO_PEAK + 1e-6
 
 
 def test_synthesize_clack_burst_is_bipolar_and_front_loaded():
@@ -54,3 +57,31 @@ def test_synthesize_clack_burst_is_bipolar_and_front_loaded():
     head_rms = float(np.sqrt(np.mean(np.square(burst[: max(8, len(burst) // 8)]))))
     tail_rms = float(np.sqrt(np.mean(np.square(burst[-max(8, len(burst) // 8):]))))
     assert head_rms > tail_rms
+
+
+def test_apply_resonator_emphasizes_target_band():
+    np = pytest.importorskip("numpy")
+    sample_rate = 16000
+    duration_s = 0.2
+    t = np.arange(0, duration_s, 1.0 / sample_rate, dtype=np.float64)
+    near = np.sin(2.0 * np.pi * 620.0 * t)
+    far = 0.8 * np.sin(2.0 * np.pi * 1400.0 * t)
+    mixed = near + far
+
+    resonated = apply_resonator(
+        mixed,
+        sample_rate,
+        AmplifierOrganSettings(
+            resonance_hz=620.0,
+            bandwidth_hz=150.0,
+            gain_db=0.0,
+            mix=1.0,
+        ),
+    )
+
+    near_projection = float(abs(np.dot(resonated, near)))
+    far_projection = float(abs(np.dot(resonated, far)))
+
+    assert len(resonated) == len(mixed)
+    assert float(np.max(np.abs(resonated))) > 0.0
+    assert near_projection > far_projection

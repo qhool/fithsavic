@@ -44,6 +44,36 @@ def test_score_v2_fixture_validates_and_roundtrips():
     assert decoded.chunks[0].provenance.source_chunk_id == "dialogue-line-0"
 
 
+def test_score_v2_speaker_accepts_acoustic_profile():
+    payload = _load_fixture("fither_score_v2_example.json")
+    payload["speakers"]["S1"]["acoustic_profile"] = {
+        "tract_length_scale": 1.18,
+        "wave_speed_scale": 0.97,
+        "damping_scale": 0.88,
+        "source_gain_db": 4.0,
+        "source_position_ratio": 0.07,
+        "readout_position_ratio": 0.96,
+        "amplifier_organ": {
+            "resonance_hz": 620.0,
+            "bandwidth_hz": 150.0,
+            "gain_db": 5.0,
+            "mix": 0.55,
+        },
+    }
+
+    score = FitherScoreV2Data.model_validate(payload)
+    acoustic = score.speakers["S1"].acoustic_profile
+
+    assert acoustic is not None
+    assert acoustic.tract_length_scale == pytest.approx(1.18)
+    assert acoustic.wave_speed_scale == pytest.approx(0.97)
+    assert acoustic.source_gain_db == pytest.approx(4.0)
+    assert acoustic.readout_position_ratio == pytest.approx(0.96)
+    assert acoustic.amplifier_organ is not None
+    assert acoustic.amplifier_organ.resonance_hz == pytest.approx(620.0)
+    assert acoustic.amplifier_organ.mix == pytest.approx(0.55)
+
+
 def test_score_v2_rejects_unknown_speaker():
     payload = copy.deepcopy(_load_fixture("fither_score_v2_example.json"))
     payload["chunks"][0]["speaker"] = "S9"

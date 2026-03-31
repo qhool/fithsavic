@@ -127,6 +127,27 @@ class BreathProfileData(BaseModel):
     nasal_fraction: float = Field(default=0.35, ge=0, le=1)
 
 
+class AmplifierOrganProfileData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    resonance_hz: float = Field(gt=0)
+    bandwidth_hz: float = Field(default=140.0, gt=0)
+    gain_db: float = 0.0
+    mix: float = Field(default=1.0, ge=0, le=1)
+
+
+class AcousticProfileData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tract_length_scale: float = Field(default=1.0, gt=0)
+    wave_speed_scale: float = Field(default=1.0, gt=0)
+    damping_scale: float = Field(default=1.0, gt=0)
+    source_gain_db: float = 0.0
+    source_position_ratio: float | None = Field(default=None, ge=0, le=1)
+    readout_position_ratio: float | None = Field(default=None, ge=0, le=1)
+    amplifier_organ: AmplifierOrganProfileData | None = None
+
+
 class SpeakerData(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -142,6 +163,7 @@ class SpeakerData(BaseModel):
     source_control_mapping: SourceControlMappingData | None = None
     clack_profile: ClackProfileData | None = None
     breath_profile: BreathProfileData | None = None
+    acoustic_profile: AcousticProfileData | None = None
 
 
 class SpeakerDefinitionsFileRefData(BaseModel):

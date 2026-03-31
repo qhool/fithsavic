@@ -9,6 +9,9 @@ except ModuleNotFoundError:  # pragma: no cover - exercised in reduced test envs
     np = None
 
 
+NORMALIZED_AUDIO_PEAK = 0.68
+
+
 def midi_to_hz(midi_note: float) -> float:
     return 440.0 * (2.0 ** ((float(midi_note) - 69.0) / 12.0))
 
@@ -29,6 +32,14 @@ class ClackSynthesisSettings:
     hard_width_ms: float = 8.0
     soft_damping_scale: float = 1.0
     hard_damping_scale: float = 0.85
+
+
+@dataclass(frozen=True)
+class AmplifierOrganSettings:
+    resonance_hz: float
+    bandwidth_hz: float = 140.0
+    gain_db: float = 0.0
+    mix: float = 1.0
 
 
 def synthesize_clack_burst(
@@ -120,5 +131,54 @@ def radiated_audio_from_pressure(pressure: np.ndarray, sample_rate: int) -> np.n
     output = dc_block_filter(differentiated)
     peak = float(np.max(np.abs(output))) if len(output) else 0.0
     if peak > 1e-9:
-        output = 0.85 * output / peak
+        output = NORMALIZED_AUDIO_PEAK * output / peak
+    return output
+
+
+def apply_resonator(
+    samples: np.ndarray,
+    sample_rate: int,
+    settings: AmplifierOrganSettings,
+) -> np.ndarray:
+    if np is None:
+        raise ModuleNotFoundError("numpy is required for apply_resonator")
+    if samples.ndim != 1:
+        raise ValueError("apply_resonator expects a 1-D array")
+    if sample_rate <= 0:
+        raise ValueError("sample_rate must be positive")
+    if len(samples) == 0:
+        return samples.copy()
+
+    resonance_hz = max(1e-6, float(settings.resonance_hz))
+    bandwidth_hz = max(1e-6, float(settings.bandwidth_hz))
+    q = max(1e-6, resonance_hz / bandwidth_hz)
+    omega = 2.0 * math.pi * resonance_hz / float(sample_rate)
+    alpha = math.sin(omega) / (2.0 * q)
+
+    b0 = alpha
+    b1 = 0.0
+    b2 = -alpha
+    a0 = 1.0 + alpha
+    a1 = -2.0 * math.cos(omega)
+    a2 = 1.0 - alpha
+
+    b0 /= a0
+    b1 /= a0
+    b2 /= a0
+    a1 /= a0
+    a2 /= a0
+
+    output = np.zeros_like(samples, dtype=np.float64)
+    x1 = 0.0
+    x2 = 0.0
+    y1 = 0.0
+    y2 = 0.0
+    for index, sample in enumerate(samples):
+        x0 = float(sample)
+        y0 = (b0 * x0) + (b1 * x1) + (b2 * x2) - (a1 * y1) - (a2 * y2)
+        output[index] = y0
+        x2 = x1
+        x1 = x0
+        y2 = y1
+        y1 = y0
     return output

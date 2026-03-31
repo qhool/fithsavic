@@ -87,5 +87,19 @@
     "volume": 0.16,
     "section_s": 0.2,
     "nasal_fraction": 0.55
+  },
+  "acoustic_profile": {
+    "tract_length_scale": 1.16,
+    "wave_speed_scale": 0.99,
+    "damping_scale": 0.76,
+    "source_gain_db": 5.5,
+    "source_position_ratio": 0.075,
+    "readout_position_ratio": 0.975,
+    "amplifier_organ": {
+      "resonance_hz": 1120.0,
+      "bandwidth_hz": 360.0,
+      "gain_db": 8.0,
+      "mix": 0.72
+    }
   }
 }
