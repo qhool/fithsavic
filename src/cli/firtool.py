@@ -18,6 +18,7 @@ from src.speech.renderer import (
     write_score_to_midi,
     write_score_tracks_to_wav,
 )
+from src.speech.backends import FenicsxPythonBackend
 from src.speech.audacity_labels import write_audacity_labels
 from src.core.romanization import Dialogue, DialogueLine, parse_dialogue, parse_romanization
 from src.core.speech_models import SpeakerFileRef, load_score_file
@@ -216,9 +217,14 @@ def _write_score_svg(
     return svg_path
 
 
-def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOptions) -> None:
-    score, clusters, metadata = _score_from_fir(input_path)
-    stem = input_path.stem
+def _render_one_midi(
+    score,
+    clusters: List[Dict[str, Any]],
+    metadata: Dict[str, Any] | None,
+    stem: str,
+    out_dir: Path,
+    audio_options: AudioRenderOptions,
+) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     midi_path = out_dir / f"{stem}.mid"
     wav_path = out_dir / f"{stem}.wav"
@@ -256,6 +262,55 @@ def _convert_one(input_path: Path, out_dir: Path, audio_options: AudioRenderOpti
     _write_score_svg(clusters, metadata, out_dir, stem)
 
 
+def _render_one_fenicsx(
+    score,
+    vocal_motor,
+    clusters: List[Dict[str, Any]],
+    metadata: Dict[str, Any] | None,
+    stem: str,
+    out_dir: Path,
+    audio_options: AudioRenderOptions,
+    *,
+    fenicsx_python: str | None = None,
+) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wav_path = out_dir / f"{stem}.wav"
+    mp3_path = out_dir / f"{stem}.mp3"
+    labels_path = out_dir / f"{stem}.labels.txt"
+    tracks_dir = out_dir / f"{stem}.tracks"
+
+    backend = FenicsxPythonBackend(python_executable=fenicsx_python)
+    rendered = backend.render_document_audio(
+        vocal_motor,
+        sample_rate=audio_options.sample_rate,
+        output_wav_path=wav_path,
+        output_parts_dir=tracks_dir,
+    )
+    print(f"Wrote {wav_path}")
+
+    render_wav_to_mp3(wav_path, mp3_path, audio_options)
+    print(f"Wrote {mp3_path}")
+
+    write_audacity_labels(score, labels_path, include_words=True, include_syllables=False)
+    print(f"Wrote {labels_path}")
+
+    track_labels_dir = tracks_dir / "labels"
+    track_labels_dir.mkdir(parents=True, exist_ok=True)
+    for speaker_id, speaker_render in rendered.speakers.items():
+        if speaker_render.wav_path is not None:
+            print(f"Wrote {speaker_render.wav_path}")
+        label_path = track_labels_dir / f"{speaker_id}.labels.txt"
+        write_audacity_labels(
+            score,
+            label_path,
+            include_words=True,
+            include_syllables=False,
+            speaker_id=speaker_id,
+        )
+    print(f"Wrote track labels in {track_labels_dir}")
+    _write_score_svg(clusters, metadata, out_dir, stem)
+
+
 def _render_writing_one(input_path: Path, out_dir: Path, *, columns: int | None = None) -> None:
     source = input_path.read_text(encoding="utf-8")
     stem = input_path.stem
@@ -284,12 +339,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Directory where outputs are written.",
     )
     render_parser.add_argument(
+        "--backend",
+        choices=("fenicsx-python", "midi"),
+        default="fenicsx-python",
+        help="Audio backend for the render command.",
+    )
+    render_parser.add_argument(
         "--soundfont",
         default="/usr/share/sounds/sf2/FluidR3_GM.sf2",
-        help="Path to SoundFont file for FluidSynth.",
+        help="Path to SoundFont file for FluidSynth (used only with --backend midi).",
     )
     render_parser.add_argument("--sample-rate", type=int, default=44100, help="WAV sample rate.")
     render_parser.add_argument("--mp3-quality", type=int, default=2, help="LAME VBR quality (lower is higher quality).")
+    render_parser.add_argument(
+        "--fenicsx-python",
+        default=None,
+        help="Explicit Python executable for the FEniCSx backend.",
+    )
     render_parser.add_argument(
         "--embed-speakers",
         action="store_true",
@@ -366,19 +432,47 @@ def main(argv: list[str] | None = None) -> int:
             mp3_quality=args.mp3_quality,
         )
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
-            score, _, metadata = _score_from_fir(input_path)
+            score, clusters, metadata = _score_from_fir(input_path)
+            speaker_ref_path = _dialogue_speaker_ref_path(
+                metadata,
+                source_base_dir=input_path.parent,
+                out_dir=out_dir,
+            )
             _write_score_json(
                 score,
                 out_dir,
                 input_path.stem,
                 embed_speakers=args.embed_speakers,
-                speaker_ref_path=_dialogue_speaker_ref_path(
-                    metadata,
-                    source_base_dir=input_path.parent,
-                    out_dir=out_dir,
-                ),
+                speaker_ref_path=speaker_ref_path,
             )
-            _convert_one(input_path, out_dir, audio_options)
+            control = translate_score_to_vocal_motor(score)
+            _write_vocal_motor_json(
+                control,
+                out_dir,
+                input_path.stem,
+                embed_speakers=args.embed_speakers,
+                speaker_ref_path=speaker_ref_path,
+            )
+            if args.backend == "midi":
+                _render_one_midi(
+                    score,
+                    clusters,
+                    metadata,
+                    input_path.stem,
+                    out_dir,
+                    audio_options,
+                )
+            else:
+                _render_one_fenicsx(
+                    score,
+                    control,
+                    clusters,
+                    metadata,
+                    input_path.stem,
+                    out_dir,
+                    audio_options,
+                    fenicsx_python=args.fenicsx_python,
+                )
         return 0
 
     if args.command == "score":

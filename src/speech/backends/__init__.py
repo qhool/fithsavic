@@ -1,21 +1,15 @@
 """Backend interfaces and implementations for speech rendering/simulation."""
 
-from src.speech.backends.base import (
-    ChunkAudioRenderResult,
-    ChunkRenderResult,
-    ClackRenderEvent,
-    DocumentAudioRenderResult,
-    DocumentRenderResult,
-    SpeakerAudioRenderResult,
-    SpeakerRenderResult,
-    SpeechBackend,
-)
-from src.speech.backends.fenicsx_python import FenicsxPythonBackend
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
 
 __all__ = [
+    "ChunkAudioRenderResult",
     "ChunkRenderResult",
     "ClackRenderEvent",
-    "ChunkAudioRenderResult",
     "DocumentAudioRenderResult",
     "DocumentRenderResult",
     "FenicsxPythonBackend",
@@ -23,3 +17,20 @@ __all__ = [
     "SpeakerRenderResult",
     "SpeechBackend",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "FenicsxPythonBackend":
+        return getattr(import_module("src.speech.backends.fenicsx_python"), name)
+    if name in {
+        "ChunkAudioRenderResult",
+        "ChunkRenderResult",
+        "ClackRenderEvent",
+        "DocumentAudioRenderResult",
+        "DocumentRenderResult",
+        "SpeakerAudioRenderResult",
+        "SpeakerRenderResult",
+        "SpeechBackend",
+    }:
+        return getattr(import_module("src.speech.backends.base"), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

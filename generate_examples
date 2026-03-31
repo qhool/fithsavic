@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT_DIR="${ROOT_DIR}/generated/examples"
+RENDER_AUDIO=0
+EMBED_SPEAKERS=0
+SOUNDFONT="/usr/share/sounds/sf2/FluidR3_GM.sf2"
+SAMPLE_RATE="44100"
+MP3_QUALITY="2"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [options]
+
+Generate outputs for every .fir example under examples/ using firtool.
+
+By default this writes:
+  - score JSON + SVG under generated/examples/score/
+  - vocal-motor JSON under generated/examples/vocal-motor/
+
+Options:
+  --out-dir DIR         Base output directory (default: ${OUT_DIR})
+  --render-audio        Also run 'firtool render' for every example
+  --embed-speakers      Inline speaker metadata in generated score/vocal-motor files
+  --soundfont PATH      SoundFont path for audio render mode
+  --sample-rate RATE    WAV sample rate for audio render mode
+  --mp3-quality N       MP3 quality for audio render mode
+  -h, --help            Show this help text
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out-dir)
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    --render-audio)
+      RENDER_AUDIO=1
+      shift
+      ;;
+    --embed-speakers)
+      EMBED_SPEAKERS=1
+      shift
+      ;;
+    --soundfont)
+      SOUNDFONT="$2"
+      shift 2
+      ;;
+    --sample-rate)
+      SAMPLE_RATE="$2"
+      shift 2
+      ;;
+    --mp3-quality)
+      MP3_QUALITY="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+mapfile -t FIR_INPUTS < <(find "${ROOT_DIR}/examples" -maxdepth 1 -type f -name '*.fir' | sort)
+
+if [[ ${#FIR_INPUTS[@]} -eq 0 ]]; then
+  echo "No .fir example inputs found under ${ROOT_DIR}/examples" >&2
+  exit 1
+fi
+
+mkdir -p "${OUT_DIR}/score" "${OUT_DIR}/vocal-motor"
+
+score_args=("${ROOT_DIR}/firtool" "score" "${FIR_INPUTS[@]}" "--out-dir" "${OUT_DIR}/score")
+vocal_motor_args=("${ROOT_DIR}/firtool" "vocal-motor" "${FIR_INPUTS[@]}" "--out-dir" "${OUT_DIR}/vocal-motor")
+
+if [[ ${EMBED_SPEAKERS} -eq 1 ]]; then
+  score_args+=("--embed-speakers")
+  vocal_motor_args+=("--embed-speakers")
+fi
+
+echo "Generating score artifacts for ${#FIR_INPUTS[@]} example(s) into ${OUT_DIR}/score"
+"${score_args[@]}"
+
+echo "Generating vocal-motor artifacts for ${#FIR_INPUTS[@]} example(s) into ${OUT_DIR}/vocal-motor"
+"${vocal_motor_args[@]}"
+
+if [[ ${RENDER_AUDIO} -eq 1 ]]; then
+  mkdir -p "${OUT_DIR}/render"
+  render_args=(
+    "${ROOT_DIR}/firtool"
+    "render"
+    "${FIR_INPUTS[@]}"
+    "--out-dir" "${OUT_DIR}/render"
+    "--soundfont" "${SOUNDFONT}"
+    "--sample-rate" "${SAMPLE_RATE}"
+    "--mp3-quality" "${MP3_QUALITY}"
+  )
+  if [[ ${EMBED_SPEAKERS} -eq 1 ]]; then
+    render_args+=("--embed-speakers")
+  fi
+  echo "Generating rendered audio artifacts for ${#FIR_INPUTS[@]} example(s) into ${OUT_DIR}/render"
+  "${render_args[@]}"
+fi
+
+echo "Done."

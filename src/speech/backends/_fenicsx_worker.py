@@ -13,9 +13,25 @@ from mpi4py import MPI
 import ufl
 
 from src.logging_utils import get_logger
+from src.speech.backends.acoustic_signal import base_syrinx_frequencies, radiated_audio_from_pressure
+
+try:
+    from dolfinx.fem import petsc as fem_petsc
+except ImportError:
+    fem_petsc = None
 
 
 logger = get_logger(__name__)
+
+
+def _assemble_matrix(form):
+    if hasattr(fem, "petsc"):
+        return fem.petsc.assemble_matrix(form)
+    if fem_petsc is not None:
+        return fem_petsc.assemble_matrix(form)
+    if hasattr(fem, "assemble_matrix"):
+        return fem.assemble_matrix(form)
+    raise AttributeError("dolfinx.fem does not expose an assemble_matrix API compatible with this worker")
 
 
 def _sigmoid(values: np.ndarray) -> np.ndarray:
@@ -92,6 +108,11 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
     dt = 1.0 / sample_rate
 
     whistle_gain, clack_hardness = _speaker_scales(payload)
+    speaker_payload = payload.get("speaker")
+    base_register_midi = None
+    if isinstance(speaker_payload, dict) and speaker_payload.get("base_register_midi") is not None:
+        base_register_midi = int(speaker_payload["base_register_midi"])
+    left_reference_hz, right_reference_hz = base_syrinx_frequencies(base_register_midi)
 
     pressure_norm = np.clip(
         0.95 * channels["respiration.air_sac_pressure_drive"]
@@ -112,14 +133,14 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
             "syrinx_left.labial_tension",
             "syrinx_left.medial_adduction",
             "syrinx_left.lateral_abduction",
-            900.0,
+            left_reference_hz,
         ),
         (
             "right",
             "syrinx_right.labial_tension",
             "syrinx_right.medial_adduction",
             "syrinx_right.lateral_abduction",
-            1180.0,
+            right_reference_hz,
         ),
     ):
         gate = _sigmoid(
@@ -160,6 +181,8 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
         "pressure_peak": float(np.max(pressure_norm)),
         "noise_peak": float(np.max(np.abs(noise))),
         "clack_peak": float(np.max(np.abs(clack_signal))) if len(clack_signal) else 0.0,
+        "left_reference_hz": float(left_reference_hz),
+        "right_reference_hz": float(right_reference_hz),
         **tone_diagnostics,
     }
 
@@ -170,9 +193,9 @@ def _assemble_matrices(num_cells: int, tract_length_m: float) -> tuple[np.ndarra
     trial = ufl.TrialFunction(space)
     test = ufl.TestFunction(space)
 
-    mass = fem.petsc.assemble_matrix(fem.form(trial * test * ufl.dx))
+    mass = _assemble_matrix(fem.form(trial * test * ufl.dx))
     mass.assemble()
-    stiffness = fem.petsc.assemble_matrix(fem.form(ufl.inner(ufl.grad(trial), ufl.grad(test)) * ufl.dx))
+    stiffness = _assemble_matrix(fem.form(ufl.inner(ufl.grad(trial), ufl.grad(test)) * ufl.dx))
     stiffness.assemble()
 
     mass_dense = mass.convert("dense")
@@ -251,18 +274,19 @@ def _simulate_pressure(payload: dict[str, object]) -> tuple[np.ndarray, dict[str
         previous = current
         current = upcoming
 
-    peak = float(np.max(np.abs(output))) if len(output) else 0.0
-    if peak > 1e-9:
-        output = 0.85 * output / peak
+    raw_peak = float(np.max(np.abs(output))) if len(output) else 0.0
+    radiated = radiated_audio_from_pressure(output, sample_rate)
+    radiated_peak = float(np.max(np.abs(radiated))) if len(radiated) else 0.0
 
-    return output, {
+    return radiated, {
         "damping": damping,
         "tract_length_m": tract_length_m,
         "num_cells": float(num_cells),
         "wave_speed_m_per_s": wave_speed,
         "source_position_m": source_center,
         "readout_position_m": readout_center,
-        "output_peak_before_norm": peak,
+        "output_peak_before_radiation": raw_peak,
+        "radiated_peak": radiated_peak,
         **source_metrics,
     }
 

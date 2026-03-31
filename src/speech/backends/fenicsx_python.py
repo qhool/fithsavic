@@ -140,6 +140,16 @@ class FenicsxPythonBackend(SpeechBackend):
     def local_config_path(self) -> Path:
         return self.repo_root / "fithsavic.local.toml"
 
+    def _worker_environment(self) -> dict[str, str]:
+        env = dict(os.environ)
+        repo_root = str(self.repo_root)
+        existing_pythonpath = env.get("PYTHONPATH")
+        if existing_pythonpath:
+            env["PYTHONPATH"] = os.pathsep.join((repo_root, existing_pythonpath))
+        else:
+            env["PYTHONPATH"] = repo_root
+        return env
+
     def resolve_python_executable(self) -> Path:
         if self._python_executable is not None:
             logger.debug("Using explicit FEniCSx python executable %s", self._python_executable)
@@ -357,6 +367,7 @@ class FenicsxPythonBackend(SpeechBackend):
                     str(diagnostics_path),
                 ],
                 cwd=self.repo_root,
+                env=self._worker_environment(),
                 capture_output=True,
                 text=True,
             )

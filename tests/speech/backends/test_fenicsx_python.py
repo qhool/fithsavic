@@ -122,10 +122,11 @@ def test_fenicsx_backend_render_chunk_audio_invokes_worker(monkeypatch, tmp_path
         lambda vocal_motor, current_chunk, sample_times: fake_channels,
     )
 
-    def _fake_run(cmd, cwd, capture_output, text):
+    def _fake_run(cmd, cwd, env, capture_output, text):
         assert cmd[0] == "/tmp/fake-fenicsx-python"
         assert cmd[1].endswith("_fenicsx_worker.py")
         assert cwd == backend.repo_root
+        assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
         input_path = Path(cmd[2])
         wav_path = Path(cmd[3])
         diagnostics_path = Path(cmd[4])
@@ -167,10 +168,11 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
     output_wav = tmp_path / "sample_dialogue.wav"
     worker_calls: list[tuple[str, str, int]] = []
 
-    def _fake_run(cmd, cwd, capture_output, text):
+    def _fake_run(cmd, cwd, env, capture_output, text):
         assert cmd[0] == "/tmp/fake-fenicsx-python"
         assert cmd[1].endswith("_fenicsx_worker.py")
         assert cwd == backend.repo_root
+        assert str(REPO_ROOT) in env["PYTHONPATH"].split(os.pathsep)
         input_path = Path(cmd[2])
         wav_path = Path(cmd[3])
         diagnostics_path = Path(cmd[4])

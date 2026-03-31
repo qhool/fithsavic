@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import time
 from typing import Callable
@@ -434,6 +434,8 @@ class SpeechBackend(ABC):
         *,
         sample_rate: int = 16000,
         output_wav_path: str | Path | None = None,
+        output_parts_dir: str | Path | None = None,
+        keep_chunk_wavs: bool = False,
     ) -> DocumentAudioRenderResult:
         speaker_ids = tuple(dict.fromkeys(chunk.speaker for chunk in vocal_motor.chunks))
         logger.info(
@@ -445,6 +447,17 @@ class SpeechBackend(ABC):
             speaker_id: self.render_speaker_audio(vocal_motor, speaker_id, sample_rate=sample_rate)
             for speaker_id in speaker_ids
         }
+        parts_dir = Path(output_parts_dir) if output_parts_dir is not None else None
+        if parts_dir is not None:
+            parts_dir.mkdir(parents=True, exist_ok=True)
+            speakers = {
+                speaker_id: self._write_speaker_parts(
+                    render,
+                    parts_dir=parts_dir,
+                    keep_chunk_wavs=keep_chunk_wavs,
+                )
+                for speaker_id, render in speakers.items()
+            }
         total_length = max((len(render.samples) for render in speakers.values()), default=1)
         samples = _mix_samples(
             total_length,
@@ -460,4 +473,34 @@ class SpeechBackend(ABC):
             speakers=speakers,
             samples=samples,
             wav_path=wav_path,
+        )
+
+    def _write_speaker_parts(
+        self,
+        render: SpeakerAudioRenderResult,
+        *,
+        parts_dir: Path,
+        keep_chunk_wavs: bool,
+    ) -> SpeakerAudioRenderResult:
+        speaker_wav_path = parts_dir / f"{render.speaker_id}.wav"
+        _write_wav(render.samples, render.sample_rate, speaker_wav_path)
+
+        chunk_renders = render.chunks
+        if keep_chunk_wavs:
+            chunk_dir = parts_dir / render.speaker_id / "chunks"
+            chunk_dir.mkdir(parents=True, exist_ok=True)
+            chunk_renders = tuple(
+                replace(
+                    chunk_render,
+                    wav_path=(chunk_dir / f"{chunk_render.chunk_id}.wav"),
+                )
+                for chunk_render in render.chunks
+            )
+            for chunk_render in chunk_renders:
+                _write_wav(chunk_render.samples, chunk_render.sample_rate, chunk_render.wav_path)
+
+        return replace(
+            render,
+            wav_path=speaker_wav_path,
+            chunks=chunk_renders,
         )

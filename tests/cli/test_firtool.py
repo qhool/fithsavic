@@ -2,6 +2,8 @@ from pathlib import Path
 import json
 import shutil
 import subprocess
+from types import SimpleNamespace
+import wave
 
 import pytest
 
@@ -66,13 +68,13 @@ def _audio_deps_available() -> bool:
 
 
 @pytest.mark.skipif(not _audio_deps_available(), reason="Missing fluidsynth/ffmpeg/soundfont for firtool audio pipeline")
-def test_firtool_generates_outputs_for_input(tmp_path: Path):
+def test_firtool_generates_outputs_for_input_via_midi_backend(tmp_path: Path):
     out_dir = tmp_path / "generated"
     input_path = tmp_path / "tiny.fir"
     input_path.write_text("S1: k\n", encoding="utf-8")
 
     subprocess.run(
-        [str(ROOT / "firtool"), str(input_path), "--out-dir", str(out_dir)],
+        [str(ROOT / "firtool"), "render", str(input_path), "--out-dir", str(out_dir), "--backend", "midi"],
         check=True,
         cwd=str(ROOT),
     )
@@ -109,6 +111,73 @@ def test_firtool_generates_outputs_for_input(tmp_path: Path):
     for path in track_wavs + track_midis + track_labels:
         assert path.exists(), f"Missing expected track output: {path}"
         assert path.stat().st_size > 0, f"Track output is empty: {path}"
+
+
+def test_firtool_render_uses_fenicsx_backend_by_default(monkeypatch, tmp_path: Path):
+    from src.cli import firtool as firtool_module
+
+    out_dir = tmp_path / "generated"
+    input_path = tmp_path / "tiny.fir"
+    input_path.write_text("S1: k\n", encoding="utf-8")
+
+    def _write_silent_wav(path: Path, frame_count: int = 32) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(16000)
+            handle.writeframes(b"\x00\x00" * frame_count)
+
+    class DummyFenicsxBackend:
+        def __init__(self, *, python_executable=None, time_step=1.0 / 1000.0, acoustic_settings=None):
+            self.python_executable = python_executable
+
+        def render_document_audio(
+            self,
+            vocal_motor,
+            *,
+            sample_rate=16000,
+            output_wav_path=None,
+            output_parts_dir=None,
+            keep_chunk_wavs=False,
+        ):
+            assert vocal_motor.chunks
+            assert keep_chunk_wavs is False
+            if output_wav_path is not None:
+                _write_silent_wav(Path(output_wav_path))
+            speaker_wav_path = None
+            if output_parts_dir is not None:
+                speaker_wav_path = Path(output_parts_dir) / "S1.wav"
+                _write_silent_wav(speaker_wav_path)
+            return SimpleNamespace(
+                samples=(0.0,) * 32,
+                sample_rate=sample_rate,
+                speakers={"S1": SimpleNamespace(samples=(0.0,) * 32, wav_path=speaker_wav_path)},
+            )
+
+    def _fake_mp3(wav_path, mp3_path, audio_options):
+        del wav_path, audio_options
+        Path(mp3_path).write_bytes(b"ID3")
+
+    monkeypatch.setattr(firtool_module, "FenicsxPythonBackend", DummyFenicsxBackend)
+    monkeypatch.setattr(firtool_module, "render_wav_to_mp3", _fake_mp3)
+
+    result = firtool_module.main(["render", str(input_path), "--out-dir", str(out_dir)])
+
+    assert result == 0
+    expected = [
+        out_dir / "tiny.score.json",
+        out_dir / "tiny.vocal_motor.json",
+        out_dir / "tiny.wav",
+        out_dir / "tiny.mp3",
+        out_dir / "tiny.labels.txt",
+        out_dir / "tiny.svg",
+        out_dir / "tiny.tracks" / "S1.wav",
+        out_dir / "tiny.tracks" / "labels" / "S1.labels.txt",
+    ]
+    for path in expected:
+        assert path.exists(), f"Missing expected output: {path}"
+        assert path.stat().st_size > 0, f"Output is empty: {path}"
 
 
 def test_firtool_writing_subcommand_generates_svg(tmp_path: Path):
