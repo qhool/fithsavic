@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import statistics
 import subprocess
 import sys
 import wave
@@ -39,6 +40,54 @@ def _load_sample_dialogue_vocal_motor() -> VocalMotor:
         ScoreGenerationOptions(source_dir=str(REPO_ROOT)),
     )
     return translate_score_to_vocal_motor(score)
+
+
+def _estimate_pitch_track(
+    samples: tuple[float, ...],
+    sample_rate: int,
+    *,
+    min_hz: float = 120.0,
+    max_hz: float = 1000.0,
+    window_s: float = 0.08,
+    hop_s: float = 0.04,
+) -> list[float]:
+    window = max(32, int(round(window_s * sample_rate)))
+    hop = max(16, int(round(hop_s * sample_rate)))
+    min_lag = max(1, int(sample_rate / max_hz))
+    max_lag = max(min_lag + 1, int(sample_rate / min_hz))
+    pitches: list[float] = []
+
+    for start in range(0, max(0, len(samples) - window), hop):
+        frame = list(samples[start:start + window])
+        mean = sum(frame) / len(frame)
+        centered = [value - mean for value in frame]
+        energy = sum(value * value for value in centered) / len(centered)
+        if energy < 1e-5:
+            continue
+
+        best_lag = None
+        best_score = 0.0
+        for lag in range(min_lag, min(max_lag, len(centered) - 2)):
+            score = 0.0
+            left_energy = 0.0
+            right_energy = 0.0
+            for index in range(len(centered) - lag):
+                left = centered[index]
+                right = centered[index + lag]
+                score += left * right
+                left_energy += left * left
+                right_energy += right * right
+            denom = (left_energy * right_energy) ** 0.5
+            if denom <= 1e-9:
+                continue
+            normalized = score / denom
+            if normalized > best_score:
+                best_score = normalized
+                best_lag = lag
+        if best_lag is not None and best_score > 0.35:
+            pitches.append(sample_rate / best_lag)
+
+    return pitches
 
 
 def test_fenicsx_backend_render_chunk_samples_control_channels():
@@ -217,3 +266,29 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
     assert len(rendered.speakers["S1"].chunks) > len(rendered.speakers["S2"].chunks)
     assert len(rendered.samples) >= int(14.0 * 100)
     assert any(abs(sample) > 0 for sample in rendered.samples)
+
+
+@pytest.mark.skipif(
+    os.environ.get("RUN_SAMPLE_DIALOG_AUDIO_TESTS") != "1",
+    reason="Set RUN_SAMPLE_DIALOG_AUDIO_TESTS=1 to run real audio analysis on the sample dialogue render",
+)
+def test_fenicsx_backend_sample_dialogue_audio_shows_pitch_variation():
+    backend = FenicsxPythonBackend()
+    vocal_motor = _load_sample_dialogue_vocal_motor()
+
+    rendered = backend.render_document_audio(vocal_motor, sample_rate=4000)
+
+    s1_track = rendered.speakers["S1"]
+    s2_track = rendered.speakers["S2"]
+    s1_pitches = _estimate_pitch_track(s1_track.samples, s1_track.sample_rate)
+    s2_pitches = _estimate_pitch_track(s2_track.samples, s2_track.sample_rate)
+
+    assert len(s1_pitches) >= 12
+    assert len(s2_pitches) >= 4
+
+    s1_low, s1_mid, s1_high = statistics.quantiles(s1_pitches, n=4, method="inclusive")
+    s2_low, s2_mid, s2_high = statistics.quantiles(s2_pitches, n=4, method="inclusive")
+
+    assert s1_high - s1_low >= 35.0
+    assert s2_high - s2_low >= 35.0
+    assert s2_mid > s1_mid

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 try:
     import numpy as np
@@ -18,6 +19,66 @@ def base_syrinx_frequencies(base_register_midi: int | None) -> tuple[float, floa
     else:
         base_hz = midi_to_hz(base_register_midi)
     return base_hz * 0.985, base_hz * 1.015
+
+
+@dataclass(frozen=True)
+class ClackSynthesisSettings:
+    gain: float = 1.0
+    hardness_scale: float = 1.0
+    soft_width_ms: float = 12.0
+    hard_width_ms: float = 8.0
+    soft_damping_scale: float = 1.0
+    hard_damping_scale: float = 0.85
+
+
+def synthesize_clack_burst(
+    *,
+    sample_rate: int,
+    closure_drive: float,
+    seed: int,
+    settings: ClackSynthesisSettings | None = None,
+) -> np.ndarray:
+    if np is None:
+        raise ModuleNotFoundError("numpy is required for synthesize_clack_burst")
+    if sample_rate <= 0:
+        raise ValueError("sample_rate must be positive")
+
+    config = settings or ClackSynthesisSettings()
+    morph = max(0.0, min(1.0, (float(closure_drive) - 0.35) / 0.65))
+    width_ms = ((1.0 - morph) * config.soft_width_ms) + (morph * config.hard_width_ms)
+    damping_scale = ((1.0 - morph) * config.soft_damping_scale) + (morph * config.hard_damping_scale)
+    burst_decay_s = max(0.004, (width_ms / 1000.0) * max(0.35, damping_scale))
+    body_decay_s = max(0.006, burst_decay_s * 1.8)
+    tail_length = max(8, int(round(6.0 * body_decay_s * sample_rate)))
+
+    rng = np.random.default_rng(seed)
+    white = rng.uniform(-1.0, 1.0, tail_length).astype(np.float64)
+
+    highpassed = np.empty_like(white)
+    highpassed[0] = white[0]
+    if tail_length > 1:
+        highpassed[1:] = white[1:] - 0.92 * white[:-1]
+
+    bandpassed = np.zeros_like(white)
+    state = 0.0
+    for index, value in enumerate(white):
+        state = 0.72 * state + 0.28 * float(value)
+        bandpassed[index] = float(value) - state
+
+    t = np.arange(tail_length, dtype=np.float64) / float(sample_rate)
+    fast_env = np.exp(-t / burst_decay_s)
+    body_env = np.exp(-t / body_decay_s)
+    body_frequency_hz = 180.0 + (140.0 * morph)
+    body = np.sin(2.0 * math.pi * body_frequency_hz * t) * body_env
+
+    burst = (0.9 * highpassed * fast_env) + (0.3 * bandpassed * body_env) + (0.06 * body)
+    burst = dc_block_filter(burst, pole=0.97)
+
+    peak = float(np.max(np.abs(burst))) if len(burst) else 0.0
+    amplitude = float(closure_drive) * config.gain * config.hardness_scale
+    if peak > 1e-9:
+        burst = (amplitude / peak) * burst
+    return burst
 
 
 def dc_block_filter(samples: np.ndarray, *, pole: float = 0.995) -> np.ndarray:

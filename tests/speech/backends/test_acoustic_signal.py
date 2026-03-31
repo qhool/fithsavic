@@ -6,7 +6,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from src.speech.backends.acoustic_signal import base_syrinx_frequencies, midi_to_hz, radiated_audio_from_pressure
+from src.speech.backends.acoustic_signal import (
+    ClackSynthesisSettings,
+    base_syrinx_frequencies,
+    midi_to_hz,
+    radiated_audio_from_pressure,
+    synthesize_clack_burst,
+)
 
 
 def test_base_syrinx_frequencies_follow_speaker_register():
@@ -30,3 +36,21 @@ def test_radiated_audio_from_pressure_removes_dc_and_crosses_zero():
     assert float(np.min(audio)) < 0.0
     assert float(np.max(audio)) > 0.0
     assert float(np.max(np.abs(audio))) <= 0.85 + 1e-6
+
+
+def test_synthesize_clack_burst_is_bipolar_and_front_loaded():
+    np = pytest.importorskip("numpy")
+    burst = synthesize_clack_burst(
+        sample_rate=16000,
+        closure_drive=0.95,
+        seed=1234,
+        settings=ClackSynthesisSettings(),
+    )
+
+    assert len(burst) > 0
+    assert float(np.min(burst)) < 0.0
+    assert float(np.max(burst)) > 0.0
+
+    head_rms = float(np.sqrt(np.mean(np.square(burst[: max(8, len(burst) // 8)]))))
+    tail_rms = float(np.sqrt(np.mean(np.square(burst[-max(8, len(burst) // 8):]))))
+    assert head_rms > tail_rms

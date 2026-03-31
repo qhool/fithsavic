@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
-import random
 import sys
 import wave
 
@@ -13,7 +13,12 @@ from mpi4py import MPI
 import ufl
 
 from src.logging_utils import get_logger
-from src.speech.backends.acoustic_signal import base_syrinx_frequencies, radiated_audio_from_pressure
+from src.speech.backends.acoustic_signal import (
+    ClackSynthesisSettings,
+    base_syrinx_frequencies,
+    radiated_audio_from_pressure,
+    synthesize_clack_burst,
+)
 
 try:
     from dolfinx.fem import petsc as fem_petsc
@@ -22,6 +27,7 @@ except ImportError:
 
 
 logger = get_logger(__name__)
+TENSION_TO_FREQUENCY_EXPONENT = 2.4
 
 
 def _assemble_matrix(form):
@@ -39,63 +45,86 @@ def _sigmoid(values: np.ndarray) -> np.ndarray:
 
 
 def _colored_noise(length: int, amplitudes: np.ndarray, seed: int) -> np.ndarray:
-    rng = random.Random(seed)
-    white = np.array([rng.uniform(-1.0, 1.0) for _ in range(length)], dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    white = rng.uniform(-1.0, 1.0, length).astype(np.float64)
     filtered = np.zeros(length, dtype=np.float64)
     state = 0.0
     for index, value in enumerate(white):
-        state = 0.82 * state + 0.18 * value
-        filtered[index] = value - state
+        state = 0.82 * state + 0.18 * float(value)
+        filtered[index] = float(value) - state
     return filtered * amplitudes
+
+
+@dataclass(frozen=True)
+class SpeakerClackRenderSettings:
+    synthesis: ClackSynthesisSettings
 
 
 def _build_clack_signal(
     length: int,
     sample_rate: int,
     clacks: list[dict[str, float]],
-    hardness_scale: float,
+    settings: SpeakerClackRenderSettings,
+    seed: int,
 ) -> np.ndarray:
     signal = np.zeros(length, dtype=np.float64)
-    partials = (
-        (900.0, 0.010, 0.60),
-        (1800.0, 0.016, 0.32),
-        (3200.0, 0.008, 0.18),
-    )
-    for clack in clacks:
-        closure = float(clack["closure_drive"]) * hardness_scale
+    for index, clack in enumerate(clacks):
+        closure = float(clack["closure_drive"])
         start_index = max(0, min(length - 1, int(round(float(clack["local_t"]) * sample_rate))))
-        for frequency_hz, decay_s, weight in partials:
-            tail_length = max(1, int(round(5.0 * decay_s * sample_rate)))
-            for offset in range(tail_length):
-                target = start_index + offset
-                if target >= length:
-                    break
-                tau = offset / sample_rate
-                signal[target] += (
-                    closure
-                    * weight
-                    * math.exp(-tau / decay_s)
-                    * math.sin(2.0 * math.pi * frequency_hz * tau)
-                )
+        burst = synthesize_clack_burst(
+            sample_rate=sample_rate,
+            closure_drive=closure,
+            seed=seed + index,
+            settings=settings.synthesis,
+        )
+        end_index = min(length, start_index + len(burst))
+        signal[start_index:end_index] += burst[: end_index - start_index]
     return signal
 
 
-def _speaker_scales(payload: dict[str, object]) -> tuple[float, float]:
+def _speaker_scales(payload: dict[str, object]) -> tuple[float, SpeakerClackRenderSettings]:
     speaker = payload.get("speaker")
     if not isinstance(speaker, dict):
-        return 1.0, 1.0
+        return 1.0, SpeakerClackRenderSettings(synthesis=ClackSynthesisSettings())
     whistle = speaker.get("whistle_timbre")
     clack_profile = speaker.get("clack_profile")
+    clack_timbre = speaker.get("clack_timbre")
     whistle_gain = 1.0
-    hardness = 1.0
+    clack_gain = 1.0
+    hard_hardness = 1.0
+    soft_width_ms = 12.0
+    hard_width_ms = 8.0
+    soft_damping_scale = 1.0
+    hard_damping_scale = 0.85
     if isinstance(whistle, dict):
         vibrato_cents = float(whistle.get("vibrato_cents") or 0.0)
         whistle_gain += min(0.25, max(0.0, vibrato_cents) / 400.0)
+    if isinstance(clack_timbre, dict) and clack_timbre.get("gain_db") is not None:
+        clack_gain = 10.0 ** (float(clack_timbre["gain_db"]) / 20.0)
     if isinstance(clack_profile, dict):
+        soft = clack_profile.get("soft")
         hard = clack_profile.get("hard")
+        if isinstance(soft, dict):
+            if soft.get("contact_width_ms") is not None:
+                soft_width_ms = float(soft["contact_width_ms"])
+            if soft.get("damping_scale") is not None:
+                soft_damping_scale = float(soft["damping_scale"])
         if isinstance(hard, dict):
-            hardness = float(hard.get("hardness_scale") or 1.0)
-    return whistle_gain, hardness
+            hard_hardness = float(hard.get("hardness_scale") or 1.0)
+            if hard.get("contact_width_ms") is not None:
+                hard_width_ms = float(hard["contact_width_ms"])
+            if hard.get("damping_scale") is not None:
+                hard_damping_scale = float(hard["damping_scale"])
+    return whistle_gain, SpeakerClackRenderSettings(
+        synthesis=ClackSynthesisSettings(
+            gain=clack_gain,
+            hardness_scale=hard_hardness,
+            soft_width_ms=soft_width_ms,
+            hard_width_ms=hard_width_ms,
+            soft_damping_scale=soft_damping_scale,
+            hard_damping_scale=hard_damping_scale,
+        )
+    )
 
 
 def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[str, float]]:
@@ -107,7 +136,7 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
     length = len(next(iter(channels.values())))
     dt = 1.0 / sample_rate
 
-    whistle_gain, clack_hardness = _speaker_scales(payload)
+    whistle_gain, clack_settings = _speaker_scales(payload)
     speaker_payload = payload.get("speaker")
     base_register_midi = None
     if isinstance(speaker_payload, dict) and speaker_payload.get("base_register_midi") is not None:
@@ -149,7 +178,7 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
             + 1.8 * pressure_norm
             - 2.6
         )
-        frequency = reference_hz * np.exp(0.85 * (channels[tension_name] - 0.5))
+        frequency = reference_hz * np.exp(TENSION_TO_FREQUENCY_EXPONENT * (channels[tension_name] - 0.5))
         phase = np.cumsum(2.0 * math.pi * frequency * dt)
         amplitude = whistle_gain * 0.35 * pressure_norm * gate
         tone += amplitude * np.sin(phase)
@@ -173,7 +202,13 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
     clacks = payload.get("clacks", [])
     if not isinstance(clacks, list):
         raise ValueError("clacks must be a list")
-    clack_signal = _build_clack_signal(length, sample_rate, clacks, clack_hardness)
+    clack_signal = _build_clack_signal(
+        length,
+        sample_rate,
+        clacks,
+        clack_settings,
+        seed=int(payload["seed"]) ^ 0x5A17,
+    )
 
     source = tone + noise + clack_signal
     return source, {
@@ -183,6 +218,7 @@ def _build_source_signal(payload: dict[str, object]) -> tuple[np.ndarray, dict[s
         "clack_peak": float(np.max(np.abs(clack_signal))) if len(clack_signal) else 0.0,
         "left_reference_hz": float(left_reference_hz),
         "right_reference_hz": float(right_reference_hz),
+        "tension_to_frequency_exponent": float(TENSION_TO_FREQUENCY_EXPONENT),
         **tone_diagnostics,
     }
 

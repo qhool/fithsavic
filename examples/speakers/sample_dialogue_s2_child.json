@@ -34,12 +34,12 @@
   },
   "pitch_mapping": {
     "shared_tension": {
-      "offset": 0.44,
-      "degree_scale": 0.04,
-      "octave_scale": 0.08,
-      "alter_scale": 0.02,
-      "clamp_min": 0.12,
-      "clamp_max": 0.86
+      "offset": 0.18,
+      "degree_scale": 0.02,
+      "octave_scale": 0.0,
+      "alter_scale": 0.01,
+      "clamp_min": 0.14,
+      "clamp_max": 0.74
     }
   },
   "source_control_mapping": {
