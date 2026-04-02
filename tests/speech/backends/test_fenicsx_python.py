@@ -18,6 +18,7 @@ from src.pipeline.score_to_vocal_motor import translate_score_to_vocal_motor
 from src.schemas.vocal_motor import VocalMotorControlData
 from src.speech.backends import FenicsxPythonBackend
 from src.speech.backends.base import CHANNEL_NAMES
+from src.speech.backends.fenicsx.model import FenicsxModelWiring
 
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures"
@@ -152,6 +153,52 @@ def test_fenicsx_backend_render_document_returns_per_speaker_results():
     assert rendered.speakers["S1"].channels["jaw.clack_drive"]
 
 
+def test_speech_backend_plan_normalizes_generated_gap_chunks():
+    backend = FenicsxPythonBackend(time_step=0.05)
+    control = _load_sample_dialogue_vocal_motor()
+
+    plan = backend.plan_speaker_render(control, "S1")
+
+    gap_ranges = [render_range for render_range in plan.ranges if render_range.kind == "gap"]
+    assert gap_ranges
+    assert any(render_range.chunk_id is not None for render_range in gap_ranges)
+    assert any(render_range.respiration for render_range in gap_ranges)
+
+
+def test_speech_backend_plan_adds_profile_fallback_for_uncovered_gaps():
+    backend = FenicsxPythonBackend(time_step=0.05)
+    control = _load_sample_dialogue_vocal_motor()
+    control.chunks = [
+        chunk
+        for chunk in control.chunks
+        if "generated_breath_gap" not in chunk.metadata.tags
+    ]
+
+    plan = backend.plan_speaker_render(control, "S1")
+
+    fallback_gaps = [
+        render_range
+        for render_range in plan.ranges
+        if render_range.kind == "gap" and render_range.chunk_id is None
+    ]
+    assert fallback_gaps
+    assert any(render_range.respiration for render_range in fallback_gaps)
+    assert any(render_range.respiration[0].gap_rate_hz is not None for render_range in fallback_gaps if render_range.respiration)
+
+
+def test_speech_backend_plan_exposes_forward_compatible_respiration_fields():
+    backend = FenicsxPythonBackend(time_step=0.05)
+    control = _load_sample_dialogue_vocal_motor()
+
+    plan = backend.plan_speaker_render(control, "S1")
+
+    gap_range = next(render_range for render_range in plan.ranges if render_range.kind == "gap" and render_range.respiration)
+    directive = gap_range.respiration[0]
+    assert directive.phase_hint is None
+    assert isinstance(directive.annotations, dict)
+    assert "source" in directive.annotations
+
+
 def test_fenicsx_backend_prefers_explicit_env_override(monkeypatch):
     expected = "/tmp/fenicsx-python"
     monkeypatch.setenv("FITHSAVIC_FENICSX_PYTHON", expected)
@@ -173,12 +220,12 @@ def test_fenicsx_backend_render_speaker_audio_invokes_worker(monkeypatch, tmp_pa
     }
 
     monkeypatch.setattr(
-        "src.speech.backends.fenicsx_python._audio_sample_times",
+        "src.speech.backends.fenicsx.backend._audio_sample_times",
         lambda duration, sample_rate: fake_sample_times,
     )
     monkeypatch.setattr(
-        "src.speech.backends.fenicsx_python.evaluate_chunk_channels",
-        lambda vocal_motor, current_chunk, sample_times: fake_channels,
+        "src.speech.backends.fenicsx.backend.evaluate_render_range_channels",
+        lambda vocal_motor, render_range, sample_times: fake_channels,
     )
 
     class _FakePopen:
@@ -224,7 +271,7 @@ def test_fenicsx_backend_render_speaker_audio_invokes_worker(monkeypatch, tmp_pa
             self.returncode = 0
             return self.stdout.read(), self.stderr.read()
 
-    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.Popen", _FakePopen)
+    monkeypatch.setattr("src.speech.backends.fenicsx.backend.subprocess.Popen", _FakePopen)
 
     rendered = backend.render_speaker_audio(control, "S1", sample_rate=8000, output_wav_path=output_wav)
 
@@ -248,12 +295,12 @@ def test_fenicsx_backend_render_speaker_audio_reports_stepwise_progress(monkeypa
     }
 
     monkeypatch.setattr(
-        "src.speech.backends.fenicsx_python._audio_sample_times",
+        "src.speech.backends.fenicsx.backend._audio_sample_times",
         lambda duration, sample_rate: fake_sample_times,
     )
     monkeypatch.setattr(
-        "src.speech.backends.fenicsx_python.evaluate_chunk_channels",
-        lambda vocal_motor, current_chunk, sample_times: fake_channels,
+        "src.speech.backends.fenicsx.backend.evaluate_render_range_channels",
+        lambda vocal_motor, render_range, sample_times: fake_channels,
     )
     class _ProgressPopen:
         def __init__(self, cmd, cwd, env, stdout, stderr, text, **kwargs):
@@ -293,7 +340,7 @@ def test_fenicsx_backend_render_speaker_audio_reports_stepwise_progress(monkeypa
             self.returncode = 0
             return self.stdout.read(), self.stderr.read()
 
-    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.Popen", _ProgressPopen)
+    monkeypatch.setattr("src.speech.backends.fenicsx.backend.subprocess.Popen", _ProgressPopen)
 
     rendered = backend.render_speaker_audio(
         control,
@@ -375,7 +422,7 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
             self.returncode = 0
             return self.stdout.read(), self.stderr.read()
 
-    monkeypatch.setattr("src.speech.backends.fenicsx_python.subprocess.Popen", _SampleDialoguePopen)
+    monkeypatch.setattr("src.speech.backends.fenicsx.backend.subprocess.Popen", _SampleDialoguePopen)
 
     rendered = backend.render_document_audio(
         vocal_motor,
@@ -418,3 +465,113 @@ def test_fenicsx_backend_sample_dialogue_audio_shows_pitch_variation():
     assert s1_high - s1_low >= 35.0
     assert s2_high - s2_low >= 35.0
     assert s2_mid > s1_mid
+
+
+def test_fenicsx_worker_supports_component_swaps():
+    np = pytest.importorskip("numpy")
+
+    from src.speech.backends.acoustic_signal import ClackSynthesisSettings
+    from src.speech.backends.fenicsx.worker import (
+        AUDIO_POSTPROCESSOR_COMPONENTS,
+        BREATH_SOURCE_COMPONENTS,
+        CLACK_SOURCE_COMPONENTS,
+        EXCITATION_MIXERS,
+        NOISE_SOURCE_COMPONENTS,
+        PRESSURE_SOLVER_COMPONENTS,
+        SPEAKER_PROFILE_ADAPTERS,
+        TONE_SOURCE_COMPONENTS,
+        TRACT_MODEL_COMPONENTS,
+        SpeakerAcousticProfile,
+        SpeakerClackRenderSettings,
+        SpeakerProfileState,
+        simulate_payload,
+    )
+
+    class _StubSpeakerProfileAdapter:
+        def adapt(self, payload):
+            del payload
+            return (
+                SpeakerProfileState(
+                    whistle_gain=1.0,
+                    clack_settings=SpeakerClackRenderSettings(synthesis=ClackSynthesisSettings()),
+                    acoustic_profile=SpeakerAcousticProfile(),
+                    base_register_midi=None,
+                ),
+                {"stub": 1.0},
+            )
+
+    class _StubToneSource:
+        def build(self, **kwargs):
+            length = len(next(iter(kwargs["channels"].values())))
+            return np.zeros(length, dtype=float), {"stub": 1.0}
+
+    class _StubNoiseSource:
+        def build(self, **kwargs):
+            length = len(next(iter(kwargs["channels"].values())))
+            return np.zeros(length, dtype=float), {"stub": 1.0}
+
+    class _StubClackSource:
+        def build(self, **kwargs):
+            length = len(next(iter(kwargs["payload"]["channels"].values())))
+            return np.zeros(length, dtype=float), {"stub": 1.0}
+
+    class _StubBreathSource:
+        def build(self, **kwargs):
+            length = len(next(iter(kwargs["payload"]["channels"].values())))
+            return np.full(length, 0.25, dtype=float), {"stub": 1.0}
+
+    class _StubMixer:
+        def mix(self, parts):
+            return parts["breath"], {"stub": 1.0}
+
+    class _StubTractModel:
+        def prepare(self, **kwargs):
+            del kwargs
+            return object(), {"stub": 1.0}
+
+    class _StubPressureSolver:
+        def solve(self, **kwargs):
+            return kwargs["source"] * 2.0, {"stub": 1.0}
+
+    class _StubPostprocessor:
+        def render(self, **kwargs):
+            return kwargs["pressure"], {"stub": 1.0}
+
+    SPEAKER_PROFILE_ADAPTERS["test-stub"] = _StubSpeakerProfileAdapter
+    TONE_SOURCE_COMPONENTS["test-stub"] = _StubToneSource
+    NOISE_SOURCE_COMPONENTS["test-stub"] = _StubNoiseSource
+    CLACK_SOURCE_COMPONENTS["test-stub"] = _StubClackSource
+    BREATH_SOURCE_COMPONENTS["test-stub"] = _StubBreathSource
+    EXCITATION_MIXERS["test-stub"] = _StubMixer
+    TRACT_MODEL_COMPONENTS["test-stub"] = _StubTractModel
+    PRESSURE_SOLVER_COMPONENTS["test-stub"] = _StubPressureSolver
+    AUDIO_POSTPROCESSOR_COMPONENTS["test-stub"] = _StubPostprocessor
+
+    payload = {
+        "speaker_id": "S1",
+        "chunk_id": "speaker_S1",
+        "sample_rate": 10,
+        "seed": 1,
+        "settings": {},
+        "channels": {channel_name: [0.0, 0.0, 0.0, 0.0] for channel_name in CHANNEL_NAMES},
+        "clacks": [],
+        "breaths": [],
+    }
+    wiring = FenicsxModelWiring(
+        model_key="test-stub",
+        speaker_profile_adapter="test-stub",
+        tone_source="test-stub",
+        noise_source="test-stub",
+        clack_source="test-stub",
+        breath_source="test-stub",
+        excitation_mixer="test-stub",
+        tract_model="test-stub",
+        pressure_solver="test-stub",
+        audio_postprocessor="test-stub",
+    )
+
+    samples, metrics = simulate_payload(payload, wiring=wiring)
+
+    assert tuple(samples) == pytest.approx((0.5, 0.5, 0.5, 0.5))
+    assert metrics["breath_source"]["stub"] == 1.0
+    assert metrics["pressure_solver"]["stub"] == 1.0

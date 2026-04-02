@@ -4,10 +4,22 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import time
-from typing import Callable
+from typing import Callable, Literal
 import wave
 
-from src.core.speech_models import Signal, VocalMotor, VocalMotorChunk
+from src.core.speech_models import (
+    BreathSection,
+    Channels,
+    Jaw,
+    Respiration,
+    Signal,
+    Speaker,
+    SyrinxSide,
+    Tongue,
+    UpperTract,
+    VocalMotor,
+    VocalMotorChunk,
+)
 from src.logging_utils import get_logger
 from src.progress import ProgressCallback, emit_progress
 
@@ -36,6 +48,8 @@ CHANNEL_NAMES = (
     "jaw.clack_drive",
 )
 CONTROL_SAMPLING_PROGRESS_INTERVAL_S = 5.0
+MIN_BREATH_REST_S = 0.08
+BREATH_REST_MARGIN_S = 0.02
 
 
 def _series_summary(values: list[float] | tuple[float, ...]) -> str:
@@ -78,6 +92,43 @@ class ClackRenderEvent:
     absolute_t: float
     local_t: float
     closure_drive: float
+
+
+@dataclass(frozen=True)
+class RespirationDirective:
+    start: float
+    duration: float
+    drive: float
+    nasal_fraction: float
+    phase_hint: str | None = None
+    gap_rate_hz: float | None = None
+    annotations: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SpeakerRenderRange:
+    range_id: str
+    kind: Literal["chunk", "gap"]
+    speaker_id: str
+    start: float
+    end: float
+    duration: float
+    chunk_id: str | None
+    payload_duration: float
+    payload_offset: float
+    channels: Channels
+    breaths: tuple[BreathSection, ...]
+    respiration: tuple[RespirationDirective, ...] = ()
+    annotations: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SpeakerRenderPlan:
+    speaker_id: str
+    window_start: float
+    window_end: float
+    ranges: tuple[SpeakerRenderRange, ...]
+    annotations: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -173,71 +224,207 @@ def uniform_sample_times(duration: float, time_step: float) -> tuple[float, ...]
     return tuple(times)
 
 
-def evaluate_chunk_channels(
-    vocal_motor: VocalMotor,
-    chunk: VocalMotorChunk,
+def _chunk_range_kind(chunk: VocalMotorChunk) -> Literal["chunk", "gap"]:
+    attrs = chunk.metadata.attrs or {}
+    if attrs.get("kind") == "breath_gap" or "generated_breath_gap" in chunk.metadata.tags:
+        return "gap"
+    return "chunk"
+
+
+def _chunk_range_annotations(chunk: VocalMotorChunk) -> dict[str, object]:
+    annotations = dict(chunk.metadata.attrs or {})
+    if "generated_breath_gap" in chunk.metadata.tags:
+        annotations.setdefault("generated_breath_gap", True)
+    return annotations
+
+
+def _neutral_gap_channels() -> Channels:
+    return Channels(
+        respiration=Respiration(
+            air_sac_pressure_drive=Signal.constant(0.08),
+            expiratory_drive=Signal.constant(0.0),
+            inspiratory_brake=Signal.constant(0.0),
+        ),
+        syrinx_left=SyrinxSide(
+            labial_tension=Signal.constant(0.02),
+            medial_adduction=Signal.constant(0.08),
+            lateral_abduction=Signal.constant(0.32),
+        ),
+        syrinx_right=SyrinxSide(
+            labial_tension=Signal.constant(0.02),
+            medial_adduction=Signal.constant(0.08),
+            lateral_abduction=Signal.constant(0.32),
+        ),
+        upper_tract=UpperTract(
+            laryngeal_aperture=Signal.constant(0.8),
+        ),
+        tongue=Tongue(
+            protraction=Signal.constant(0.18),
+            retraction=Signal.constant(0.18),
+            elevation=Signal.constant(0.14),
+            depression=Signal.constant(0.14),
+            arching=Signal.constant(0.16),
+            tip_constriction=Signal.constant(0.08),
+        ),
+        jaw=Jaw(
+            position=Signal.constant(0.14),
+            clacks=[],
+        ),
+    )
+
+
+def _clip_respiration_directives(render_range: SpeakerRenderRange) -> tuple[RespirationDirective, ...]:
+    directives: list[RespirationDirective] = []
+    source_start = render_range.payload_offset
+    source_end = render_range.payload_offset + render_range.duration
+    for breath in render_range.breaths:
+        overlap_start = max(float(breath.start), source_start)
+        overlap_end = min(float(breath.start + breath.duration), source_end)
+        if overlap_end <= overlap_start:
+            continue
+        directives.append(
+            RespirationDirective(
+                start=round(overlap_start - source_start, 6),
+                duration=round(overlap_end - overlap_start, 6),
+                drive=round(float(breath.drive), 6),
+                nasal_fraction=round(float(breath.nasal_fraction), 6),
+                annotations={
+                    "source": "range_breaths",
+                    "range_kind": render_range.kind,
+                },
+            )
+        )
+    return tuple(directives)
+
+
+def _implicit_gap_respiration(
+    render_range: SpeakerRenderRange,
+    speaker: Speaker | None,
+    next_due_abs: float | None,
+) -> tuple[tuple[RespirationDirective, ...], float | None]:
+    if render_range.kind != "gap" or speaker is None or speaker.breath_profile is None:
+        return (), next_due_abs
+
+    profile = speaker.breath_profile
+    due_abs = next_due_abs if next_due_abs is not None else (render_range.start + profile.cadence_s)
+    minimum_gap = max(MIN_BREATH_REST_S, min(profile.section_s * 0.7, 0.16))
+    if render_range.duration < minimum_gap or render_range.end < due_abs:
+        return (), due_abs
+
+    usable_duration = min(
+        profile.section_s,
+        max(0.0, render_range.duration - (2.0 * BREATH_REST_MARGIN_S)),
+    )
+    if usable_duration <= 0.0:
+        return (), due_abs
+
+    local_start = max(BREATH_REST_MARGIN_S, due_abs - render_range.start)
+    latest_local_start = render_range.duration - BREATH_REST_MARGIN_S - usable_duration
+    if latest_local_start < local_start:
+        return (), due_abs
+
+    directive = RespirationDirective(
+        start=round(local_start, 6),
+        duration=round(usable_duration, 6),
+        drive=round(float(profile.volume), 6),
+        nasal_fraction=round(float(profile.nasal_fraction), 6),
+        gap_rate_hz=round(1.0 / float(profile.cadence_s), 6),
+        annotations={"source": "speaker_profile_fallback"},
+    )
+    return (directive,), (render_range.start + local_start + profile.cadence_s)
+
+
+def _normalize_range_respiration(
+    render_range: SpeakerRenderRange,
+    speaker: Speaker | None,
+    next_due_abs: float | None,
+) -> tuple[tuple[RespirationDirective, ...], float | None]:
+    explicit = _clip_respiration_directives(render_range)
+    if explicit:
+        if speaker is not None and speaker.breath_profile is not None:
+            next_due_abs = render_range.start + explicit[-1].start + speaker.breath_profile.cadence_s
+        return explicit, next_due_abs
+    return _implicit_gap_respiration(render_range, speaker, next_due_abs)
+
+
+def _evaluate_channels(
+    *,
+    payload_id: str,
+    speaker_id: str,
+    payload_duration: float,
+    render_duration: float,
+    payload_offset: float,
+    channels: Channels,
+    context,
     sample_times: tuple[float, ...],
 ) -> dict[str, tuple[float, ...]]:
     logger.info(
-        "Generating control function data from vocal_motor chunk=%s speaker=%s channels=%d samples=%d",
-        chunk.id,
-        chunk.speaker,
+        "Generating control function data from payload=%s speaker=%s channels=%d samples=%d",
+        payload_id,
+        speaker_id,
         len(CHANNEL_NAMES),
         len(sample_times),
     )
-    context = vocal_motor.expression_context
     values: dict[str, list[float]] = {channel_name: [] for channel_name in CHANNEL_NAMES}
 
-    accessors: dict[str, Callable[[VocalMotorChunk], Signal]] = {
-        "respiration.air_sac_pressure_drive": lambda current: current.channels.respiration.air_sac_pressure_drive,
-        "respiration.expiratory_drive": lambda current: current.channels.respiration.expiratory_drive,
-        "respiration.inspiratory_brake": lambda current: current.channels.respiration.inspiratory_brake,
-        "syrinx_left.labial_tension": lambda current: current.channels.syrinx_left.labial_tension,
-        "syrinx_left.medial_adduction": lambda current: current.channels.syrinx_left.medial_adduction,
-        "syrinx_left.lateral_abduction": lambda current: current.channels.syrinx_left.lateral_abduction,
-        "syrinx_right.labial_tension": lambda current: current.channels.syrinx_right.labial_tension,
-        "syrinx_right.medial_adduction": lambda current: current.channels.syrinx_right.medial_adduction,
-        "syrinx_right.lateral_abduction": lambda current: current.channels.syrinx_right.lateral_abduction,
-        "upper_tract.laryngeal_aperture": lambda current: current.channels.upper_tract.laryngeal_aperture,
-        "tongue.protraction": lambda current: current.channels.tongue.protraction,
-        "tongue.retraction": lambda current: current.channels.tongue.retraction,
-        "tongue.elevation": lambda current: current.channels.tongue.elevation,
-        "tongue.depression": lambda current: current.channels.tongue.depression,
-        "tongue.arching": lambda current: current.channels.tongue.arching,
-        "tongue.tip_constriction": lambda current: current.channels.tongue.tip_constriction,
-        "jaw.position": lambda current: current.channels.jaw.position,
+    accessors: dict[str, Callable[[Channels], Signal]] = {
+        "respiration.air_sac_pressure_drive": lambda current: current.respiration.air_sac_pressure_drive,
+        "respiration.expiratory_drive": lambda current: current.respiration.expiratory_drive,
+        "respiration.inspiratory_brake": lambda current: current.respiration.inspiratory_brake,
+        "syrinx_left.labial_tension": lambda current: current.syrinx_left.labial_tension,
+        "syrinx_left.medial_adduction": lambda current: current.syrinx_left.medial_adduction,
+        "syrinx_left.lateral_abduction": lambda current: current.syrinx_left.lateral_abduction,
+        "syrinx_right.labial_tension": lambda current: current.syrinx_right.labial_tension,
+        "syrinx_right.medial_adduction": lambda current: current.syrinx_right.medial_adduction,
+        "syrinx_right.lateral_abduction": lambda current: current.syrinx_right.lateral_abduction,
+        "upper_tract.laryngeal_aperture": lambda current: current.upper_tract.laryngeal_aperture,
+        "tongue.protraction": lambda current: current.tongue.protraction,
+        "tongue.retraction": lambda current: current.tongue.retraction,
+        "tongue.elevation": lambda current: current.tongue.elevation,
+        "tongue.depression": lambda current: current.tongue.depression,
+        "tongue.arching": lambda current: current.tongue.arching,
+        "tongue.tip_constriction": lambda current: current.tongue.tip_constriction,
+        "jaw.position": lambda current: current.jaw.position,
     }
 
-    signal_map = {channel_name: accessor(chunk) for channel_name, accessor in accessors.items()}
-    clack_by_time = {clack.t: clack.closure_drive for clack in chunk.channels.jaw.clacks}
-    clamped_sample_times = tuple(max(0.0, min(chunk.duration, sample_t)) for sample_t in sample_times)
+    signal_map = {channel_name: accessor(channels) for channel_name, accessor in accessors.items()}
+    clamped_sample_times = tuple(max(0.0, min(render_duration, sample_t)) for sample_t in sample_times)
+    source_sample_times = tuple(
+        max(0.0, min(payload_duration, payload_offset + sample_t))
+        for sample_t in clamped_sample_times
+    )
+    clack_by_time = {
+        round(clack.t - payload_offset, 9): clack.closure_drive
+        for clack in channels.jaw.clacks
+        if payload_offset <= clack.t <= (payload_offset + render_duration)
+    }
 
     logger.debug(
-        "Prepared signal map for chunk=%s: %s",
-        chunk.id,
+        "Prepared signal map for payload=%s: %s",
+        payload_id,
         ", ".join(signal_map.keys()),
     )
     for channel_index, (channel_name, signal) in enumerate(signal_map.items(), start=1):
         logger.debug(
-            "Evaluating channel %d/%d chunk=%s channel=%s piecewise=%s",
+            "Evaluating channel %d/%d payload=%s channel=%s piecewise=%s",
             channel_index,
             len(signal_map),
-            chunk.id,
+            payload_id,
             channel_name,
             signal.is_piecewise,
         )
-        compiled_evaluator = signal.compile_evaluator(context, end=chunk.duration)
-        logger.debug("Compiled runtime SymPy evaluator for chunk=%s channel=%s", chunk.id, channel_name)
+        compiled_evaluator = signal.compile_evaluator(context, end=payload_duration)
+        logger.debug("Compiled runtime SymPy evaluator for payload=%s channel=%s", payload_id, channel_name)
         series: list[float] = []
         started_at = time.monotonic()
         next_progress_at = started_at + CONTROL_SAMPLING_PROGRESS_INTERVAL_S
-        total_samples = len(clamped_sample_times)
-        for sample_index, local_t in enumerate(clamped_sample_times, start=1):
+        total_samples = len(source_sample_times)
+        for sample_index, local_t in enumerate(source_sample_times, start=1):
             series.append(compiled_evaluator(local_t))
             now = time.monotonic()
             if now >= next_progress_at:
                 _emit_control_sampling_progress(
-                    chunk_id=chunk.id,
+                    chunk_id=payload_id,
                     channel_name=channel_name,
                     sample_index=sample_index,
                     total_samples=total_samples,
@@ -247,27 +434,60 @@ def evaluate_chunk_channels(
                     next_progress_at += CONTROL_SAMPLING_PROGRESS_INTERVAL_S
         values[channel_name].extend(series)
         logger.debug(
-            "Evaluated channel %s for chunk=%s %s",
+            "Evaluated channel %s for payload=%s %s",
             channel_name,
-            chunk.id,
+            payload_id,
             _series_summary(series),
         )
 
-    logger.debug("Evaluating clack drive channel for chunk=%s clacks=%d", chunk.id, len(clack_by_time))
-    clack_series = [clack_by_time.get(local_t, 0.0) for local_t in clamped_sample_times]
+    logger.debug("Evaluating clack drive channel for payload=%s clacks=%d", payload_id, len(clack_by_time))
+    clack_series = [clack_by_time.get(round(local_t, 9), 0.0) for local_t in clamped_sample_times]
     values["jaw.clack_drive"].extend(clack_series)
     logger.debug(
-        "Evaluated channel jaw.clack_drive for chunk=%s %s",
-        chunk.id,
+        "Evaluated channel jaw.clack_drive for payload=%s %s",
+        payload_id,
         _series_summary(clack_series),
     )
-
     logger.info(
-        "Finished control function data generation for chunk=%s speaker=%s",
-        chunk.id,
-        chunk.speaker,
+        "Finished control function data generation for payload=%s speaker=%s",
+        payload_id,
+        speaker_id,
     )
     return {channel_name: tuple(series) for channel_name, series in values.items()}
+
+
+def evaluate_render_range_channels(
+    vocal_motor: VocalMotor,
+    render_range: SpeakerRenderRange,
+    sample_times: tuple[float, ...],
+) -> dict[str, tuple[float, ...]]:
+    return _evaluate_channels(
+        payload_id=render_range.range_id,
+        speaker_id=render_range.speaker_id,
+        payload_duration=render_range.payload_duration,
+        render_duration=render_range.duration,
+        payload_offset=render_range.payload_offset,
+        channels=render_range.channels,
+        context=vocal_motor.expression_context,
+        sample_times=sample_times,
+    )
+
+
+def evaluate_chunk_channels(
+    vocal_motor: VocalMotor,
+    chunk: VocalMotorChunk,
+    sample_times: tuple[float, ...],
+) -> dict[str, tuple[float, ...]]:
+    return _evaluate_channels(
+        payload_id=chunk.id,
+        speaker_id=chunk.speaker,
+        payload_duration=chunk.duration,
+        render_duration=chunk.duration,
+        payload_offset=0.0,
+        channels=chunk.channels,
+        context=vocal_motor.expression_context,
+        sample_times=sample_times,
+    )
 
 
 def _mix_samples(length: int, segments: list[tuple[int, tuple[float, ...]]]) -> tuple[float, ...]:
@@ -355,6 +575,34 @@ def _speaker_stage_task_id(stage: str, speaker_id: str) -> str:
     return f"{stage}:{speaker_id}"
 
 
+def _resolve_inline_speaker(vocal_motor: VocalMotor, speaker_id: str) -> Speaker | None:
+    if not isinstance(vocal_motor.speakers, dict):
+        return None
+    speaker = vocal_motor.speakers.get(speaker_id)
+    return speaker if isinstance(speaker, Speaker) else None
+
+
+def _range_clack_events(render_range: SpeakerRenderRange) -> tuple[ClackRenderEvent, ...]:
+    range_clacks: list[ClackRenderEvent] = []
+    window_start = render_range.payload_offset
+    window_end = render_range.payload_offset + render_range.duration
+    chunk_id = render_range.chunk_id or render_range.range_id
+    for clack in render_range.channels.jaw.clacks:
+        if not (window_start <= clack.t <= window_end):
+            continue
+        local_t = clack.t - window_start
+        range_clacks.append(
+            ClackRenderEvent(
+                speaker_id=render_range.speaker_id,
+                chunk_id=chunk_id,
+                absolute_t=render_range.start + local_t,
+                local_t=local_t,
+                closure_drive=clack.closure_drive,
+            )
+        )
+    return tuple(range_clacks)
+
+
 class SpeechBackend(ABC):
     name = "speech-backend"
 
@@ -365,46 +613,157 @@ class SpeechBackend(ABC):
         self.time_step = float(time_step)
         logger.debug("Initialized backend %s with time_step=%s", self.name, self.time_step)
 
-    def _render_chunk_controls(
+    def _range_from_chunk(
+        self,
+        chunk: VocalMotorChunk,
+        *,
+        start: float,
+        end: float,
+    ) -> SpeakerRenderRange:
+        return SpeakerRenderRange(
+            range_id=chunk.id,
+            kind=_chunk_range_kind(chunk),
+            speaker_id=chunk.speaker,
+            start=start,
+            end=end,
+            duration=end - start,
+            chunk_id=chunk.id,
+            payload_duration=chunk.duration,
+            payload_offset=start - chunk.start,
+            channels=chunk.channels,
+            breaths=tuple(chunk.breaths),
+            annotations=_chunk_range_annotations(chunk),
+        )
+
+    def _synthetic_gap_range(
+        self,
+        *,
+        speaker_id: str,
+        start: float,
+        end: float,
+        gap_index: int,
+    ) -> SpeakerRenderRange:
+        return SpeakerRenderRange(
+            range_id=f"gap_{speaker_id}_{gap_index}",
+            kind="gap",
+            speaker_id=speaker_id,
+            start=start,
+            end=end,
+            duration=end - start,
+            chunk_id=None,
+            payload_duration=end - start,
+            payload_offset=0.0,
+            channels=_neutral_gap_channels(),
+            breaths=(),
+            annotations={"synthetic_gap": True},
+        )
+
+    def plan_speaker_render(
         self,
         vocal_motor: VocalMotor,
-        chunk: VocalMotorChunk,
+        speaker_id: str,
+        *,
+        start_chunk_id: str | None = None,
+        end_chunk_id: str | None = None,
+        start_time: float | None = None,
+        end_time: float | None = None,
+    ) -> SpeakerRenderPlan:
+        chunks = _speaker_chunks(vocal_motor, speaker_id)
+        if not chunks:
+            logger.error("Requested speaker plan for missing speaker=%s", speaker_id)
+            raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
+        chunks, window_start, window_end = _select_speaker_window(
+            chunks,
+            start_chunk_id=start_chunk_id,
+            end_chunk_id=end_chunk_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
+
+        speaker = _resolve_inline_speaker(vocal_motor, speaker_id)
+        next_due_abs = None
+        if speaker is not None and speaker.breath_profile is not None:
+            next_due_abs = window_start + speaker.breath_profile.cadence_s
+
+        planned_ranges: list[SpeakerRenderRange] = []
+        gap_index = 0
+        cursor = window_start
+        for chunk in chunks:
+            clipped_start = max(window_start, chunk.start)
+            clipped_end = min(window_end, chunk.start + chunk.duration)
+            if clipped_end <= clipped_start:
+                continue
+            if clipped_start > cursor:
+                gap_index += 1
+                gap_range = self._synthetic_gap_range(
+                    speaker_id=speaker_id,
+                    start=cursor,
+                    end=clipped_start,
+                    gap_index=gap_index,
+                )
+                directives, next_due_abs = _normalize_range_respiration(gap_range, speaker, next_due_abs)
+                planned_ranges.append(replace(gap_range, respiration=directives))
+            render_range = self._range_from_chunk(chunk, start=clipped_start, end=clipped_end)
+            directives, next_due_abs = _normalize_range_respiration(render_range, speaker, next_due_abs)
+            planned_ranges.append(replace(render_range, respiration=directives))
+            cursor = clipped_end
+
+        if cursor < window_end:
+            gap_index += 1
+            gap_range = self._synthetic_gap_range(
+                speaker_id=speaker_id,
+                start=cursor,
+                end=window_end,
+                gap_index=gap_index,
+            )
+            directives, next_due_abs = _normalize_range_respiration(gap_range, speaker, next_due_abs)
+            planned_ranges.append(replace(gap_range, respiration=directives))
+
+        return SpeakerRenderPlan(
+            speaker_id=speaker_id,
+            window_start=window_start,
+            window_end=window_end,
+            ranges=tuple(planned_ranges),
+        )
+
+    def _render_range_controls(
+        self,
+        vocal_motor: VocalMotor,
+        render_range: SpeakerRenderRange,
         *,
         sample_times: tuple[float, ...] | None = None,
     ) -> ChunkRenderResult:
-        local_times = sample_times or uniform_sample_times(chunk.duration, self.time_step)
-        channels = evaluate_chunk_channels(vocal_motor, chunk, local_times)
-        clacks = tuple(
-            ClackRenderEvent(
-                speaker_id=chunk.speaker,
-                chunk_id=chunk.id,
-                absolute_t=chunk.start + clack.t,
-                local_t=clack.t,
-                closure_drive=clack.closure_drive,
-            )
-            for clack in chunk.channels.jaw.clacks
-        )
+        local_times = sample_times or uniform_sample_times(render_range.duration, self.time_step)
+        channels = evaluate_render_range_channels(vocal_motor, render_range, local_times)
+        clacks = _range_clack_events(render_range)
         return ChunkRenderResult(
             backend_name=self.name,
-            speaker_id=chunk.speaker,
-            chunk_id=chunk.id,
-            start=chunk.start,
-            duration=chunk.duration,
+            speaker_id=render_range.speaker_id,
+            chunk_id=render_range.chunk_id or render_range.range_id,
+            start=render_range.start,
+            duration=render_range.duration,
             time_step=self.time_step,
             sample_times=local_times,
             channels=channels,
             clacks=clacks,
+            extra={
+                "range_id": render_range.range_id,
+                "range_kind": render_range.kind,
+                "range_annotations": render_range.annotations,
+                "respiration": [directive.annotations for directive in render_range.respiration],
+            },
         )
 
     @abstractmethod
-    def _render_chunk_audio(
+    def _render_speaker_plan_audio(
         self,
         vocal_motor: VocalMotor,
-        chunk: VocalMotorChunk,
+        plan: SpeakerRenderPlan,
         *,
         sample_rate: int = 16000,
         output_wav_path: str | Path | None = None,
-    ) -> ChunkAudioRenderResult:
+        progress_callback: ProgressCallback | None = None,
+    ) -> SpeakerAudioRenderResult:
         raise NotImplementedError
 
     def render_speaker(
@@ -418,52 +777,49 @@ class SpeechBackend(ABC):
         end_time: float | None = None,
         progress_callback: ProgressCallback | None = None,
     ) -> SpeakerRenderResult:
-        chunks = _speaker_chunks(vocal_motor, speaker_id)
-        if not chunks:
-            logger.error("Requested speaker render for missing speaker=%s", speaker_id)
-            raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
-        chunks, window_start, window_end = _select_speaker_window(
-            chunks,
+        plan = self.plan_speaker_render(
+            vocal_motor,
+            speaker_id,
             start_chunk_id=start_chunk_id,
             end_chunk_id=end_chunk_id,
             start_time=start_time,
             end_time=end_time,
         )
 
-        logger.info("Rendering speaker control timeline for speaker=%s chunks=%d", speaker_id, len(chunks))
+        logger.info("Rendering speaker control timeline for speaker=%s ranges=%d", speaker_id, len(plan.ranges))
         emit_progress(
             progress_callback,
             task_id=f"render-controls:{speaker_id}",
             stage="render-controls",
             percent=0.0,
-            absolute=f"0/{len(chunks)} chunks",
+            absolute=f"0/{len(plan.ranges)} ranges",
             detail=speaker_id,
         )
-        rendered_chunks = tuple(self._render_chunk_controls(vocal_motor, chunk) for chunk in chunks)
+        rendered_chunks = tuple(self._render_range_controls(vocal_motor, render_range) for render_range in plan.ranges)
         emit_progress(
             progress_callback,
             task_id=f"render-controls:{speaker_id}",
             stage="render-controls",
             percent=100.0,
-            absolute=f"{len(chunks)}/{len(chunks)} chunks",
+            absolute=f"{len(plan.ranges)}/{len(plan.ranges)} ranges",
             detail=speaker_id,
         )
-        duration = window_end - window_start
+        duration = plan.window_end - plan.window_start
         sample_times = uniform_sample_times(duration, self.time_step)
         channel_samples = {channel_name: [0.0] * len(sample_times) for channel_name in CHANNEL_NAMES}
 
         clack_events: list[ClackRenderEvent] = []
         for render in rendered_chunks:
             clack_events.extend(
-                clack for clack in render.clacks if window_start <= clack.absolute_t <= window_end
+                clack for clack in render.clacks if plan.window_start <= clack.absolute_t <= plan.window_end
             )
             for local_index, local_t in enumerate(render.sample_times):
-                absolute_t = min(window_end, render.start + local_t)
-                if absolute_t < window_start:
+                absolute_t = min(plan.window_end, render.start + local_t)
+                if absolute_t < plan.window_start:
                     continue
                 absolute_index = min(
                     len(sample_times) - 1,
-                    int(round((absolute_t - window_start) / self.time_step)),
+                    int(round((absolute_t - plan.window_start) / self.time_step)),
                 )
                 for channel_name, series in render.channels.items():
                     channel_samples[channel_name][absolute_index] = series[local_index]
@@ -471,7 +827,7 @@ class SpeechBackend(ABC):
         return SpeakerRenderResult(
             backend_name=self.name,
             speaker_id=speaker_id,
-            start=window_start,
+            start=plan.window_start,
             duration=duration,
             time_step=self.time_step,
             sample_times=sample_times,
@@ -506,75 +862,20 @@ class SpeechBackend(ABC):
         end_time: float | None = None,
         progress_callback: ProgressCallback | None = None,
     ) -> SpeakerAudioRenderResult:
-        chunks = _speaker_chunks(vocal_motor, speaker_id)
-        if not chunks:
-            logger.error("Requested speaker audio render for missing speaker=%s", speaker_id)
-            raise ValueError(f"speaker '{speaker_id}' has no chunks in vocal motor")
-        chunks, window_start, window_end = _select_speaker_window(
-            chunks,
+        plan = self.plan_speaker_render(
+            vocal_motor,
+            speaker_id,
             start_chunk_id=start_chunk_id,
             end_chunk_id=end_chunk_id,
             start_time=start_time,
             end_time=end_time,
         )
-
-        logger.info(
-            "Rendering speaker audio for speaker=%s chunks=%d sample_rate=%d",
-            speaker_id,
-            len(chunks),
-            sample_rate,
-        )
-        emit_progress(
-            progress_callback,
-            stage="render-audio",
-            percent=0.0,
-            absolute=f"0/{len(chunks)} chunks",
-            detail=speaker_id,
-        )
-        rendered_chunks = tuple(
-            self._render_chunk_audio(vocal_motor, chunk, sample_rate=sample_rate)
-            for chunk in chunks
-        )
-        emit_progress(
-            progress_callback,
-            stage="render-audio",
-            percent=100.0,
-            absolute=f"{len(chunks)}/{len(chunks)} chunks",
-            detail=speaker_id,
-        )
-        total_duration = window_end - window_start
-        total_length = max(1, int(round(total_duration * sample_rate)))
-        samples = _mix_samples(
-            total_length,
-            [
-                (int(round((chunk.start - window_start) * sample_rate)), render.samples)
-                for chunk, render in zip(chunks, rendered_chunks, strict=True)
-            ],
-        )
-        wav_path = Path(output_wav_path) if output_wav_path is not None else None
-        if wav_path is not None:
-            _write_wav(samples, sample_rate, wav_path)
-
-        return SpeakerAudioRenderResult(
-            backend_name=self.name,
-            speaker_id=speaker_id,
-            start=window_start,
-            duration=total_duration,
+        return self._render_speaker_plan_audio(
+            vocal_motor,
+            plan,
             sample_rate=sample_rate,
-            samples=samples,
-            clacks=tuple(
-                sorted(
-                    [
-                        clack
-                        for render in rendered_chunks
-                        for clack in render.clacks
-                        if window_start <= clack.absolute_t <= window_end
-                    ],
-                    key=lambda item: item.absolute_t,
-                )
-            ),
-            chunks=rendered_chunks,
-            wav_path=wav_path,
+            output_wav_path=output_wav_path,
+            progress_callback=progress_callback,
         )
 
     def render_document_audio(
