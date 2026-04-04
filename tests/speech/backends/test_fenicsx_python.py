@@ -18,7 +18,22 @@ from src.pipeline.score_to_vocal_motor import translate_score_to_vocal_motor
 from src.schemas.vocal_motor import VocalMotorControlData
 from src.speech.backends import FenicsxPythonBackend
 from src.speech.backends.base import CHANNEL_NAMES
-from src.speech.backends.fenicsx.model import FenicsxModelWiring
+from src.speech.backends.fenicsx.components.base import ComponentResult
+from src.speech.backends.fenicsx.components.registry import register_component
+from src.speech.backends.fenicsx.model import (
+    BindingRef,
+    ComponentInstanceDefinition,
+    ComponentSpec,
+    FenicsxModelWiring,
+    FenicsxSimulationConfig,
+    InputSpec,
+    OutputSpec,
+    ParameterSpec,
+    WiringDefinition,
+    load_default_simulation_config,
+)
+from src.speech.backends.fenicsx.wirings import compile_wiring_plan
+from src.speech.backends.fenicsx.wirings.registry import register_wiring
 
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures"
@@ -243,6 +258,7 @@ def test_fenicsx_backend_render_speaker_audio_invokes_worker(monkeypatch, tmp_pa
             assert payload["sample_rate"] == 8000
             assert payload["speaker_id"] == "S1"
             assert payload["chunk_id"] == "speaker_S1"
+            assert payload["simulation"]["active_wiring"] == "default"
             assert payload["channels"]["jaw.position"][:4] == [0.0, 1.0, 2.0, 3.0]
             assert all(value == 0.0 for value in payload["channels"]["jaw.position"][4:])
             wav_path.parent.mkdir(parents=True, exist_ok=True)
@@ -467,111 +483,155 @@ def test_fenicsx_backend_sample_dialogue_audio_shows_pitch_variation():
     assert s2_mid > s1_mid
 
 
-def test_fenicsx_worker_supports_component_swaps():
-    np = pytest.importorskip("numpy")
+def test_fenicsx_load_default_simulation_config():
+    simulation = load_default_simulation_config()
 
-    from src.speech.backends.acoustic_signal import ClackSynthesisSettings
-    from src.speech.backends.fenicsx.worker import (
-        AUDIO_POSTPROCESSOR_COMPONENTS,
-        BREATH_SOURCE_COMPONENTS,
-        CLACK_SOURCE_COMPONENTS,
-        EXCITATION_MIXERS,
-        NOISE_SOURCE_COMPONENTS,
-        PRESSURE_SOLVER_COMPONENTS,
-        SPEAKER_PROFILE_ADAPTERS,
-        TONE_SOURCE_COMPONENTS,
-        TRACT_MODEL_COMPONENTS,
-        SpeakerAcousticProfile,
-        SpeakerClackRenderSettings,
-        SpeakerProfileState,
-        simulate_payload,
+    assert simulation.active_wiring == "default"
+    assert simulation.get_config_value("tract.source_gain") == pytest.approx(18.0)
+    assert simulation.get_config_value("tone.tension_to_frequency_exponent") == pytest.approx(2.4)
+
+
+def test_fenicsx_compile_wiring_plan_rejects_missing_config_value():
+    class _ConfigOnlyComponent:
+        spec = ComponentSpec(
+            key="test_config_only_component",
+            parameters=(ParameterSpec("value", "scalar"),),
+            outputs=(OutputSpec("value", "scalar"),),
+        )
+
+        def run(self, *, inputs, parameters, runtime):
+            del inputs, runtime
+            return ComponentResult(outputs={"value": float(parameters["value"])}, metrics={})
+
+    register_component("test_config_only_component", _ConfigOnlyComponent)
+    wiring = WiringDefinition(
+        key="test-missing-config",
+        components=(
+            ComponentInstanceDefinition(
+                name="config_only",
+                component_key="test_config_only_component",
+                parameter_bindings={
+                    "value": BindingRef("config_value", "missing.exponent"),
+                },
+            ),
+        ),
     )
 
-    class _StubSpeakerProfileAdapter:
-        def adapt(self, payload):
-            del payload
-            return (
-                SpeakerProfileState(
-                    whistle_gain=1.0,
-                    clack_settings=SpeakerClackRenderSettings(synthesis=ClackSynthesisSettings()),
-                    acoustic_profile=SpeakerAcousticProfile(),
-                    base_register_midi=None,
-                ),
-                {"stub": 1.0},
+    with pytest.raises(ValueError, match="missing config value"):
+        compile_wiring_plan(
+            wiring=wiring,
+            simulation_config=load_default_simulation_config(),
+            available_sources={channel_name: "signal" for channel_name in CHANNEL_NAMES},
+            speaker_payload={},
+        )
+
+
+def test_fenicsx_compile_wiring_plan_rejects_cycles():
+    class _PassThroughComponent:
+        spec = ComponentSpec(
+            key="test_cycle_component",
+            inputs=(InputSpec("signal", "signal"),),
+            outputs=(OutputSpec("signal", "signal"),),
+        )
+
+        def run(self, *, inputs, parameters, runtime):
+            del parameters, runtime
+            return ComponentResult(outputs={"signal": inputs["signal"]}, metrics={"stub": 1.0})
+
+    register_component("test_cycle_component", _PassThroughComponent)
+    wiring = WiringDefinition(
+        key="test-cycle",
+        components=(
+            ComponentInstanceDefinition(
+                name="a",
+                component_key="test_cycle_component",
+                input_bindings={"signal": BindingRef("component_output", "b.signal")},
+            ),
+            ComponentInstanceDefinition(
+                name="b",
+                component_key="test_cycle_component",
+                input_bindings={"signal": BindingRef("component_output", "a.signal")},
+            ),
+        ),
+    )
+    register_wiring(wiring)
+
+    with pytest.raises(ValueError, match="dependency cycle"):
+        compile_wiring_plan(
+            wiring=wiring,
+            simulation_config=FenicsxSimulationConfig(active_wiring=wiring.key, config={}),
+            available_sources={channel_name: "signal" for channel_name in CHANNEL_NAMES},
+            speaker_payload={},
+        )
+
+
+def test_fenicsx_worker_executes_declarative_graph():
+    np = pytest.importorskip("numpy")
+
+    from src.speech.backends.fenicsx.worker import simulate_payload
+
+    class _SeedSourceComponent:
+        spec = ComponentSpec(
+            key="test_seed_source",
+            parameters=(ParameterSpec("level", "scalar"),),
+            outputs=(OutputSpec("signal", "signal"),),
+        )
+
+        def run(self, *, inputs, parameters, runtime):
+            del inputs
+            length = len(next(iter(runtime.payload["channels"].values())))
+            return ComponentResult(
+                outputs={"signal": np.full(length, float(parameters["level"]), dtype=float)},
+                metrics={"level": float(parameters["level"])},
             )
 
-    class _StubToneSource:
-        def build(self, **kwargs):
-            length = len(next(iter(kwargs["channels"].values())))
-            return np.zeros(length, dtype=float), {"stub": 1.0}
+    class _ScaleComponent:
+        spec = ComponentSpec(
+            key="test_scale_component",
+            inputs=(InputSpec("signal", "signal"),),
+            parameters=(ParameterSpec("multiplier", "scalar"),),
+            outputs=(OutputSpec("audio", "signal"),),
+        )
 
-    class _StubNoiseSource:
-        def build(self, **kwargs):
-            length = len(next(iter(kwargs["channels"].values())))
-            return np.zeros(length, dtype=float), {"stub": 1.0}
+        def run(self, *, inputs, parameters, runtime):
+            del runtime
+            signal = np.asarray(inputs["signal"], dtype=float) * float(parameters["multiplier"])
+            return ComponentResult(outputs={"audio": signal}, metrics={"peak": float(np.max(signal))})
 
-    class _StubClackSource:
-        def build(self, **kwargs):
-            length = len(next(iter(kwargs["payload"]["channels"].values())))
-            return np.zeros(length, dtype=float), {"stub": 1.0}
-
-    class _StubBreathSource:
-        def build(self, **kwargs):
-            length = len(next(iter(kwargs["payload"]["channels"].values())))
-            return np.full(length, 0.25, dtype=float), {"stub": 1.0}
-
-    class _StubMixer:
-        def mix(self, parts):
-            return parts["breath"], {"stub": 1.0}
-
-    class _StubTractModel:
-        def prepare(self, **kwargs):
-            del kwargs
-            return object(), {"stub": 1.0}
-
-    class _StubPressureSolver:
-        def solve(self, **kwargs):
-            return kwargs["source"] * 2.0, {"stub": 1.0}
-
-    class _StubPostprocessor:
-        def render(self, **kwargs):
-            return kwargs["pressure"], {"stub": 1.0}
-
-    SPEAKER_PROFILE_ADAPTERS["test-stub"] = _StubSpeakerProfileAdapter
-    TONE_SOURCE_COMPONENTS["test-stub"] = _StubToneSource
-    NOISE_SOURCE_COMPONENTS["test-stub"] = _StubNoiseSource
-    CLACK_SOURCE_COMPONENTS["test-stub"] = _StubClackSource
-    BREATH_SOURCE_COMPONENTS["test-stub"] = _StubBreathSource
-    EXCITATION_MIXERS["test-stub"] = _StubMixer
-    TRACT_MODEL_COMPONENTS["test-stub"] = _StubTractModel
-    PRESSURE_SOLVER_COMPONENTS["test-stub"] = _StubPressureSolver
-    AUDIO_POSTPROCESSOR_COMPONENTS["test-stub"] = _StubPostprocessor
-
+    register_component("test_seed_source", _SeedSourceComponent)
+    register_component("test_scale_component", _ScaleComponent)
+    wiring = WiringDefinition(
+        key="test-declarative-exec",
+        components=(
+            ComponentInstanceDefinition(
+                name="seed",
+                component_key="test_seed_source",
+                parameter_bindings={"level": BindingRef("config_value", "stub.level")},
+            ),
+            ComponentInstanceDefinition(
+                name="audio",
+                component_key="test_scale_component",
+                input_bindings={"signal": BindingRef("component_output", "seed.signal")},
+                parameter_bindings={"multiplier": BindingRef("speaker_field", "test_scale")},
+            ),
+        ),
+    )
+    register_wiring(wiring)
+    simulation = FenicsxSimulationConfig(active_wiring=wiring.key, config={"stub": {"level": 0.25}})
     payload = {
         "speaker_id": "S1",
         "chunk_id": "speaker_S1",
         "sample_rate": 10,
         "seed": 1,
-        "settings": {},
+        "speaker": {"test_scale": 2.0},
+        "simulation": simulation.to_payload(),
         "channels": {channel_name: [0.0, 0.0, 0.0, 0.0] for channel_name in CHANNEL_NAMES},
         "clacks": [],
         "breaths": [],
     }
-    wiring = FenicsxModelWiring(
-        model_key="test-stub",
-        speaker_profile_adapter="test-stub",
-        tone_source="test-stub",
-        noise_source="test-stub",
-        clack_source="test-stub",
-        breath_source="test-stub",
-        excitation_mixer="test-stub",
-        tract_model="test-stub",
-        pressure_solver="test-stub",
-        audio_postprocessor="test-stub",
-    )
 
-    samples, metrics = simulate_payload(payload, wiring=wiring)
+    samples, metrics = simulate_payload(payload, simulation_config=simulation)
 
     assert tuple(samples) == pytest.approx((0.5, 0.5, 0.5, 0.5))
-    assert metrics["breath_source"]["stub"] == 1.0
-    assert metrics["pressure_solver"]["stub"] == 1.0
+    assert metrics["seed"]["level"] == pytest.approx(0.25)
+    assert metrics["audio"]["peak"] == pytest.approx(0.5)

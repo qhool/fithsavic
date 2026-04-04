@@ -31,11 +31,15 @@ from src.speech.backends.base import (
 from src.speech.backends.fenicsx.model import (
     FenicsxAcousticSettings,
     FenicsxModelWiring,
+    FenicsxSimulationConfig,
     _audio_sample_times,
     _read_wav_samples,
     _series_summary,
     _stable_seed,
+    default_simulation_config_path,
     default_fenicsx_model_wiring,
+    legacy_simulation_overrides,
+    load_default_simulation_config,
 )
 
 
@@ -66,18 +70,25 @@ class FenicsxPythonBackend(SpeechBackend):
         *,
         time_step: float = 1.0 / 1000.0,
         python_executable: str | Path | None = None,
+        simulation_config: FenicsxSimulationConfig | str | Path | None = None,
         acoustic_settings: FenicsxAcousticSettings | None = None,
         model: FenicsxModelWiring | None = None,
     ) -> None:
         super().__init__(time_step=time_step)
         self._python_executable = Path(python_executable) if python_executable is not None else None
+        self.simulation_config = self._resolve_simulation_config(
+            simulation_config=simulation_config,
+            acoustic_settings=acoustic_settings,
+            model=model,
+        )
         self.acoustic_settings = acoustic_settings or FenicsxAcousticSettings()
         self.model = model or default_fenicsx_model_wiring()
         logger.info(
-            "Initialized FEniCSx backend time_step=%s explicit_python=%s model=%s",
+            "Initialized FEniCSx backend time_step=%s explicit_python=%s wiring=%s sim_config=%s",
             self.time_step,
             self._python_executable,
-            self.model.model_key,
+            self.simulation_config.active_wiring,
+            self.simulation_config.source_path or default_simulation_config_path(),
         )
 
     @property
@@ -106,6 +117,27 @@ class FenicsxPythonBackend(SpeechBackend):
             env["PYTHONPATH"] = repo_root
         env.setdefault("UCX_TLS", "self")
         return env
+
+    def _resolve_simulation_config(
+        self,
+        *,
+        simulation_config: FenicsxSimulationConfig | str | Path | None,
+        acoustic_settings: FenicsxAcousticSettings | None,
+        model: FenicsxModelWiring | None,
+    ) -> FenicsxSimulationConfig:
+        if isinstance(simulation_config, FenicsxSimulationConfig):
+            resolved = simulation_config
+        elif simulation_config is not None:
+            resolved = FenicsxSimulationConfig.from_path(simulation_config)
+        else:
+            resolved = load_default_simulation_config()
+        active_wiring, config_updates = legacy_simulation_overrides(
+            acoustic_settings=acoustic_settings,
+            model=model,
+        )
+        if active_wiring or config_updates:
+            resolved = resolved.with_overrides(active_wiring=active_wiring, config_updates=config_updates)
+        return resolved
 
     def resolve_python_executable(self) -> Path:
         if self._python_executable is not None:
@@ -227,8 +259,7 @@ class FenicsxPythonBackend(SpeechBackend):
             "sample_rate": sample_rate,
             "seed": _stable_seed(plan.speaker_id, "speaker", str(sample_rate)),
             "speaker": self._speaker_schema(vocal_motor, plan.speaker_id),
-            "settings": self.acoustic_settings.to_payload(),
-            "model": self.model.to_payload(),
+            "simulation": self.simulation_config.to_payload(),
             "channels": {channel_name: series for channel_name, series in channels.items()},
             "clacks": clacks,
             "breaths": breaths,
@@ -270,10 +301,12 @@ class FenicsxPythonBackend(SpeechBackend):
             logger.debug("Writing FEniCSx worker payload to %s", input_path)
             input_path.write_text(json.dumps(payload), encoding="utf-8")
             logger.info(
-                "Launching FEniCSx worker chunk=%s python=%s model=%s",
+                "Launching FEniCSx worker chunk=%s python=%s wiring=%s",
                 payload["chunk_id"],
                 python_executable,
-                payload.get("model", {}).get("model_key") if isinstance(payload.get("model"), dict) else "default",
+                payload.get("simulation", {}).get("active_wiring")
+                if isinstance(payload.get("simulation"), dict)
+                else self.simulation_config.active_wiring,
             )
             process = subprocess.Popen(
                 [
@@ -501,7 +534,7 @@ class FenicsxPythonBackend(SpeechBackend):
                 "diagnostics": diagnostics,
                 "worker_python": str(self.resolve_python_executable()),
                 "worker_script": str(self.worker_script_path),
-                "model_key": self.model.model_key,
+                "wiring_key": self.simulation_config.active_wiring,
                 "breath_count": len(compiled.breaths),
             },
         )

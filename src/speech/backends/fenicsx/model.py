@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+import tomllib
 import wave
 
 from src.logging_utils import get_logger
@@ -9,6 +11,7 @@ from src.logging_utils import get_logger
 
 logger = get_logger(__name__)
 DEFAULT_FENICSX_MODEL_KEY = "default"
+DEFAULT_FENICSX_WIRING_KEY = DEFAULT_FENICSX_MODEL_KEY
 
 
 def _stable_seed(*parts: str) -> int:
@@ -54,6 +57,177 @@ def _series_summary(values: tuple[float, ...] | list[float]) -> str:
         f"first={values[0]:.6g} "
         f"last={values[-1]:.6g}"
     )
+
+
+def _split_path(path: str) -> tuple[str, ...]:
+    return tuple(part for part in path.split(".") if part)
+
+
+def get_nested_value(data: Any, path: str) -> Any:
+    current = data
+    for part in _split_path(path):
+        if isinstance(current, dict):
+            if part not in current:
+                raise KeyError(path)
+            current = current[part]
+            continue
+        raise KeyError(path)
+    return current
+
+
+def has_nested_value(data: Any, path: str) -> bool:
+    try:
+        get_nested_value(data, path)
+    except KeyError:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class InputSpec:
+    name: str
+    kind: str
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class ParameterSpec:
+    name: str
+    kind: str
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class OutputSpec:
+    name: str
+    kind: str
+
+
+@dataclass(frozen=True)
+class ComponentSpec:
+    key: str
+    inputs: tuple[InputSpec, ...] = ()
+    parameters: tuple[ParameterSpec, ...] = ()
+    outputs: tuple[OutputSpec, ...] = ()
+
+    def input_spec(self, name: str) -> InputSpec:
+        for spec in self.inputs:
+            if spec.name == name:
+                return spec
+        raise KeyError(name)
+
+    def parameter_spec(self, name: str) -> ParameterSpec:
+        for spec in self.parameters:
+            if spec.name == name:
+                return spec
+        raise KeyError(name)
+
+    def output_spec(self, name: str) -> OutputSpec:
+        for spec in self.outputs:
+            if spec.name == name:
+                return spec
+        raise KeyError(name)
+
+
+@dataclass(frozen=True)
+class BindingRef:
+    source_kind: str
+    path: str
+
+    def component_target(self) -> tuple[str, str]:
+        if self.source_kind != "component_output":
+            raise ValueError("binding does not target a component output")
+        component_name, separator, output_name = self.path.partition(".")
+        if not separator or not component_name or not output_name:
+            raise ValueError(f"invalid component output binding {self.path!r}")
+        return component_name, output_name
+
+
+@dataclass(frozen=True)
+class ComponentInstanceDefinition:
+    name: str
+    component_key: str
+    input_bindings: dict[str, BindingRef] = field(default_factory=dict)
+    parameter_bindings: dict[str, BindingRef] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class WiringDefinition:
+    key: str
+    components: tuple[ComponentInstanceDefinition, ...]
+
+
+@dataclass(frozen=True)
+class FenicsxSimulationConfig:
+    active_wiring: str = DEFAULT_FENICSX_WIRING_KEY
+    config: dict[str, Any] = field(default_factory=dict)
+    source_path: Path | None = None
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "active_wiring": self.active_wiring,
+            "config": self.config,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: dict[str, Any]) -> FenicsxSimulationConfig:
+        active_wiring = payload.get("active_wiring", DEFAULT_FENICSX_WIRING_KEY)
+        config = payload.get("config", {})
+        if not isinstance(active_wiring, str):
+            raise ValueError("simulation.active_wiring must be a string")
+        if not isinstance(config, dict):
+            raise ValueError("simulation.config must be a mapping")
+        return cls(active_wiring=active_wiring, config=config)
+
+    @classmethod
+    def from_path(cls, path: str | Path) -> FenicsxSimulationConfig:
+        resolved_path = Path(path)
+        payload = tomllib.loads(resolved_path.read_text(encoding="utf-8"))
+        active_wiring = payload.get("active_wiring", DEFAULT_FENICSX_WIRING_KEY)
+        config = payload.get("config", {})
+        if not isinstance(active_wiring, str):
+            raise ValueError(f"{resolved_path} active_wiring must be a string")
+        if not isinstance(config, dict):
+            raise ValueError(f"{resolved_path} config must be a table")
+        return cls(
+            active_wiring=active_wiring,
+            config=config,
+            source_path=resolved_path,
+        )
+
+    def with_overrides(self, *, active_wiring: str | None = None, config_updates: dict[str, Any] | None = None) -> FenicsxSimulationConfig:
+        merged = dict(self.config)
+        if config_updates:
+            merged = _deep_merge(merged, config_updates)
+        return FenicsxSimulationConfig(
+            active_wiring=active_wiring or self.active_wiring,
+            config=merged,
+            source_path=self.source_path,
+        )
+
+    def get_config_value(self, path: str) -> Any:
+        return get_nested_value(self.config, path)
+
+    def has_config_value(self, path: str) -> bool:
+        return has_nested_value(self.config, path)
+
+
+def default_simulation_config_path() -> Path:
+    return Path(__file__).with_name("default_simulation.toml")
+
+
+def load_default_simulation_config() -> FenicsxSimulationConfig:
+    return FenicsxSimulationConfig.from_path(default_simulation_config_path())
+
+
+def _deep_merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in updates.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
 
 
 @dataclass(frozen=True)
@@ -112,3 +286,15 @@ class FenicsxModelWiring:
 
 def default_fenicsx_model_wiring() -> FenicsxModelWiring:
     return FenicsxModelWiring()
+
+
+def legacy_simulation_overrides(
+    *,
+    acoustic_settings: FenicsxAcousticSettings | None = None,
+    model: FenicsxModelWiring | None = None,
+) -> tuple[str | None, dict[str, Any]]:
+    config_updates: dict[str, Any] = {}
+    active_wiring = model.model_key if model is not None else None
+    if acoustic_settings is not None:
+        config_updates["tract"] = acoustic_settings.to_payload()
+    return active_wiring, config_updates

@@ -274,6 +274,7 @@ def _render_one_fenicsx(
     audio_options: AudioRenderOptions,
     *,
     fenicsx_python: str | None = None,
+    fenicsx_sim_config: str | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -282,7 +283,10 @@ def _render_one_fenicsx(
     labels_path = out_dir / f"{stem}.labels.txt"
     tracks_dir = out_dir / f"{stem}.tracks"
 
-    backend = FenicsxPythonBackend(python_executable=fenicsx_python)
+    backend = FenicsxPythonBackend(
+        python_executable=fenicsx_python,
+        simulation_config=fenicsx_sim_config,
+    )
     rendered = backend.render_document_audio(
         vocal_motor,
         sample_rate=audio_options.sample_rate,
@@ -359,6 +363,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--fenicsx-python",
         default=None,
         help="Explicit Python executable for the FEniCSx backend.",
+    )
+    render_parser.add_argument(
+        "--fenicsx-sim-config",
+        default=None,
+        help="Path to a TOML simulation config for the FEniCSx backend.",
     )
     render_parser.add_argument(
         "--embed-speakers",
@@ -477,6 +486,7 @@ def main(argv: list[str] | None = None) -> int:
                     out_dir,
                     audio_options,
                     fenicsx_python=args.fenicsx_python,
+                    fenicsx_sim_config=args.fenicsx_sim_config,
                     progress_callback=progress,
                 )
             progress.finish()

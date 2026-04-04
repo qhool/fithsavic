@@ -1,0 +1,82 @@
+active_wiring = "default"
+
+[config.respiration_pressure]
+air_sac_weight = 0.95
+expiratory_weight = 0.65
+inspiratory_brake_weight = -0.55
+min_value = 0.0
+max_value = 1.5
+
+[config.left_gate]
+adduction_weight = 5.2
+abduction_weight = -4.0
+pressure_weight = 1.8
+offset = -2.6
+
+[config.right_gate]
+adduction_weight = 5.2
+abduction_weight = -4.0
+pressure_weight = 1.8
+offset = -2.6
+
+[config.noise_gate]
+abduction_weight = 3.4
+aperture_weight = 2.4
+pressure_weight = 1.0
+offset = -2.4
+
+[config.constriction]
+tongue_weight = 0.45
+jaw_weight = 0.55
+
+[config.tone]
+tension_to_frequency_exponent = 2.4
+amplitude_scale = 0.35
+whistle_gain_base = 1.0
+whistle_gain_cents_divisor = 400.0
+whistle_gain_max_bonus = 0.25
+
+[config.noise]
+amplitude_scale = 0.18
+
+[config.clack]
+default_gain_db = 0.0
+default_hardness_scale = 1.0
+default_soft_width_ms = 12.0
+default_hard_width_ms = 8.0
+default_soft_damping_scale = 1.0
+default_hard_damping_scale = 0.85
+
+[config.breath]
+default_nasal_fraction = 0.35
+mouth_highpass_alpha = 0.14
+nose_lowpass_alpha = 0.08
+nasal_noise_scale = 0.55
+
+[config.tract]
+tract_length_m = 0.03
+num_cells = 48
+wave_speed_m_per_s = 340.0
+default_tract_length_scale = 1.0
+default_wave_speed_scale = 1.0
+default_damping_scale = 1.0
+default_source_gain_db = 0.0
+base_damping = 20.0
+aperture_damping_scale = 18.0
+constriction_damping_scale = 14.0
+source_position_ratio = 0.08
+readout_position_ratio = 0.94
+source_gain = 18.0
+source_width_cells_floor = 8.0
+source_width_cell_divisor = 2.0
+source_width_min_ratio = 0.04
+readout_width_cells_floor = 8.0
+readout_width_cell_divisor = 3.0
+readout_width_min_ratio = 0.03
+normalization_epsilon = 1e-9
+
+[config.postprocess]
+normalize_target_peak = 0.68
+default_amplifier_bandwidth_hz = 140.0
+default_amplifier_gain_db = 0.0
+default_amplifier_mix = 1.0
