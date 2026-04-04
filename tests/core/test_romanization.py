@@ -5,12 +5,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-try:
-    import yaml as _yaml  # noqa: F401
-    HAS_YAML = True
-except ModuleNotFoundError:
-    HAS_YAML = False
-
 from src.core.romanization import (
     Dialogue,
     RomanizedText,
@@ -178,7 +172,6 @@ def test_parse_dialogue_strips_trailing_comments():
     assert line2.utterance.mood.raw == "?0"
 
 
-@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
 def test_parse_dialogue_with_yaml_front_matter():
     text = """---
 title: Sample
@@ -198,7 +191,6 @@ S2: q
     assert len(parsed.lines) == 2
 
 
-@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
 def test_parse_dialogue_rejects_non_mapping_front_matter():
     with pytest.raises(ValueError):
         parse_dialogue("---\n- one\n- two\n---\nS1: k")

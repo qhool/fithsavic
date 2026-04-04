@@ -38,6 +38,7 @@ from src.speech.backends.fenicsx.wirings.registry import register_wiring
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "fixtures"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+RUN_ALL_TESTS = os.environ.get("ALL_TESTS") == "1"
 
 
 def _load_fixture(name: str) -> dict:
@@ -377,8 +378,8 @@ def test_fenicsx_backend_render_speaker_audio_reports_stepwise_progress(monkeypa
 
 
 @pytest.mark.skipif(
-    os.environ.get("RUN_SAMPLE_DIALOG_TESTS") != "1",
-    reason="Set RUN_SAMPLE_DIALOG_TESTS=1 to run the full sample dialogue backend render test",
+    not RUN_ALL_TESTS,
+    reason="Set ALL_TESTS=1 to run performance-intensive sample dialogue render tests",
 )
 def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, tmp_path):
     backend = FenicsxPythonBackend(python_executable="/tmp/fake-fenicsx-python")
@@ -458,8 +459,8 @@ def test_fenicsx_backend_render_document_audio_for_sample_dialogue(monkeypatch, 
 
 
 @pytest.mark.skipif(
-    os.environ.get("RUN_SAMPLE_DIALOG_AUDIO_TESTS") != "1",
-    reason="Set RUN_SAMPLE_DIALOG_AUDIO_TESTS=1 to run real audio analysis on the sample dialogue render",
+    not RUN_ALL_TESTS,
+    reason="Set ALL_TESTS=1 to run performance-intensive sample dialogue render tests",
 )
 def test_fenicsx_backend_sample_dialogue_audio_shows_pitch_variation():
     backend = FenicsxPythonBackend()

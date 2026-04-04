@@ -8,7 +8,7 @@ This file applies to everything under `src/`, except where a deeper `AGENTS.md` 
 - `schemas/`: Pydantic data definitions and validation only
 - `pipeline/score_generation.py`: parsed dialogue -> runtime score
 - `pipeline/score_to_vocal_motor.py`: runtime score -> runtime vocal motor
-- `speech/renderer.py`: score-driven speech/MIDI rendering
+- `speech/audio_output.py`: audio output utilities such as transcoding
 - `speech/audacity_labels.py`: label export
 - `core/romanization.py`: `.fir` / romanization parsing and runtime models
 

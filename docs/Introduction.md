@@ -79,7 +79,7 @@ In practical terms, the intended flow is:
 spoken structure
     -> romanization
     -> score generation / rendering
-    -> SVG, MIDI, MusicXML, audio, or corpus formats
+    -> SVG, audio, or corpus formats
 ```
 
 ## Where to read next

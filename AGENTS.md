@@ -13,7 +13,7 @@ This file applies to the whole repository unless a deeper `AGENTS.md` overrides 
 - `fithsavic.local.toml`: machine-local Conda/FEniCSx environment settings; gitignored
 
 ## Architectural Rules
-- Runtime code should go through [`src/core/speech_models.py`](/home/josh/devel/fithsavic/src/core/speech_models.py), not directly through schema classes.
+- Runtime code should go through `src/core/speech_models.py`, not directly through schema classes.
 - Schema `*Data` classes are serialization boundaries. Keep business logic out of `src/schemas/`.
 - Prefer extending the symbolic/runtime model layer before adding ad hoc schema manipulation in other modules.
 - Keep generated/example data in `examples/` or `tests/fixtures/`, not in `generated/`.

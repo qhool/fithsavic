@@ -13,5 +13,5 @@ These files define data validation and JSON wire formats. They are not the main 
 - Preserve backward-compatible JSON shapes unless a deliberate schema migration is being made.
 
 ## When Editing
-- Check any paired runtime model updates in [`src/core/speech_models.py`](/home/josh/devel/fithsavic/src/core/speech_models.py).
+- Check any paired runtime model updates in `src/core/speech_models.py`.
 - Update fixture-based tests in `tests/test_schema_models.py` when schema behavior changes.

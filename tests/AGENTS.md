@@ -13,7 +13,7 @@ This file applies to `tests/`.
 - `test_signal_symbolics.py`: signal/context symbolic behavior
 - `pipeline/test_score_generation.py`: dialogue -> score behavior
 - `pipeline/test_score_to_vocal_motor.py`: score -> vocal motor translation
-- `speech/test_renderer.py`: score rendering output behavior
+- `speech/test_audio_output.py`: audio output utility behavior
 
 ## Commands
 - Full suite: `./.venv/bin/python -m pytest`

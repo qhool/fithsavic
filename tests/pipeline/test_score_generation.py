@@ -14,12 +14,6 @@ from src.pipeline.score_generation import (
 )
 from src.schemas.score import FitherScoreV2Data
 
-try:
-    import yaml as _yaml  # noqa: F401
-    HAS_YAML = True
-except ModuleNotFoundError:
-    HAS_YAML = False
-
 
 def test_generate_score_from_dialogue_text():
     dialogue = "S1: q<′ k″ = ⟦.>⟧\nS2: < k<′ ⟦?0⟧"
@@ -111,7 +105,6 @@ def test_line_gaps_same_speaker_vs_speaker_change():
     assert gap_change > gap_same
 
 
-@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
 def test_directional_timing_profile_from_front_matter():
     dialogue = """---
 speech_timing:
@@ -133,7 +126,6 @@ S1: k q
     assert c2.start == pytest.approx(c1.start + c1.duration + 120 * sec_per_tick)
 
 
-@pytest.mark.skipif(not HAS_YAML, reason="PyYAML not installed")
 def test_default_timing_profile_from_front_matter():
     dialogue = """---
 speech_timing:

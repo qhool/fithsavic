@@ -1,7 +1,7 @@
 # Fither Score Format Specification
 
 **Format name:** `fither-score-v1`
-**Purpose:** structured representation of Fither speech suitable for synthesis or rendering into MIDI, MusicXML, or audio.
+**Purpose:** structured representation of Fither speech suitable for synthesis, audio rendering, or downstream analysis/export.
 
 The format encodes:
 
@@ -381,7 +381,7 @@ fither-score JSON
         ↓
 renderer
         ↓
-MIDI / MusicXML / audio
+audio / corpus / downstream export
 ```
 
 ---
@@ -430,5 +430,5 @@ fither-score JSON
         ↓
 renderer
         ↓
-MIDI / MusicXML / WAV
+audio / WAV
 ```

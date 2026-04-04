@@ -35,7 +35,7 @@ def test_radiated_audio_from_pressure_removes_dc_and_crosses_zero():
     audio = radiated_audio_from_pressure(pressure, sample_rate)
 
     assert len(audio) == len(pressure)
-    assert float(np.mean(audio)) == np.approx(0.0, abs=5e-2)
+    assert float(np.mean(audio)) == pytest.approx(0.0, abs=5e-2)
     assert float(np.min(audio)) < 0.0
     assert float(np.max(audio)) > 0.0
     assert float(np.max(np.abs(audio))) <= NORMALIZED_AUDIO_PEAK + 1e-6

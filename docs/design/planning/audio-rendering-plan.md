@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document lays out a multi-phase plan for replacing the current MIDI-oriented renderer with a new audio pipeline built around:
+This document lays out a multi-phase plan for replacing the earlier MIDI-oriented renderer with a new audio pipeline built around:
 
 1. `fither-score-v2` -> `fither-vocal-motor-control-v1`
 2. `fither-vocal-motor-control-v1` -> compiled executable controls
@@ -14,7 +14,7 @@ The main goal is to move from a symbolic score renderer to a physiology-aware re
 
 - The score pipeline now produces [`FitherScoreV2`](../../../src/schemas/score.py).
 - A separate [`VocalMotorControl`](../../../src/schemas/vocal_motor.py) schema exists, but there is no translator from score to vocal motor yet.
-- The current [`renderer.py`](../../../src/speech/renderer.py) is still effectively a score-to-MIDI renderer with a simple fallback WAV synthesizer.
+- The legacy score-to-MIDI renderer has been removed; this document retains references to that older design as historical context for the replacement plan.
 - Shared speaker metadata lives in [`speaker.py`](../../../src/schemas/speaker.py), including optional `characteristic_tune`.
 - Shared expression and signal machinery lives in [`common.py`](../../../src/schemas/common.py), with SymPy-backed `Signal` realization.
 - The current vocal-motor schema is intentionally small and does not yet encode every non-time-varying acoustic parameter, subtitle carry-through, or provenance field that the new renderer will likely need.
@@ -309,7 +309,7 @@ Goal:
 - Move user-facing tools onto the new renderer while preserving a staged fallback story.
 
 Work:
-- Replace or wrap the current `src/speech/renderer.py` entry points.
+- Replace or wrap the current user-facing audio entry points.
 - Update `firtool` to support:
   - score-only export
   - vocal-motor export

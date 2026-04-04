@@ -11,13 +11,7 @@ from typing import Any, Dict, List
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.speech.renderer import (
-    AudioRenderOptions,
-    render_midi_to_wav,
-    render_wav_to_mp3,
-    write_score_to_midi,
-    write_score_tracks_to_wav,
-)
+from src.speech.audio_output import AudioRenderOptions, render_wav_to_mp3
 from src.speech.backends import FenicsxPythonBackend
 from src.speech.audacity_labels import write_audacity_labels
 from src.cli.progress_display import ProgressDisplay
@@ -219,51 +213,6 @@ def _write_score_svg(
     return svg_path
 
 
-def _render_one_midi(
-    score,
-    clusters: List[Dict[str, Any]],
-    metadata: Dict[str, Any] | None,
-    stem: str,
-    out_dir: Path,
-    audio_options: AudioRenderOptions,
-) -> None:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    midi_path = out_dir / f"{stem}.mid"
-    wav_path = out_dir / f"{stem}.wav"
-    mp3_path = out_dir / f"{stem}.mp3"
-    labels_path = out_dir / f"{stem}.labels.txt"
-
-    write_score_to_midi(score, midi_path)
-    print(f"Wrote {midi_path}")
-
-    render_midi_to_wav(midi_path, wav_path, audio_options)
-    print(f"Wrote {wav_path}")
-
-    render_wav_to_mp3(wav_path, mp3_path, audio_options)
-    print(f"Wrote {mp3_path}")
-
-    write_audacity_labels(score, labels_path, include_words=True, include_syllables=False)
-    print(f"Wrote {labels_path}")
-
-    tracks_dir = out_dir / f"{stem}.tracks"
-    write_score_tracks_to_wav(score, tracks_dir, audio_options)
-    print(f"Wrote track WAVs in {tracks_dir}")
-
-    track_labels_dir = tracks_dir / "labels"
-    for speaker_id in score.speakers.keys():
-        for suffix in ("high", "low", "clack"):
-            label_path = track_labels_dir / f"{speaker_id}.{suffix}.labels.txt"
-            write_audacity_labels(
-                score,
-                label_path,
-                include_words=True,
-                include_syllables=False,
-                speaker_id=speaker_id,
-            )
-    print(f"Wrote track labels in {track_labels_dir}")
-    _write_score_svg(clusters, metadata, out_dir, stem)
-
-
 def _render_one_fenicsx(
     score,
     vocal_motor,
@@ -347,17 +296,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Directory where outputs are written.",
     )
     render_parser.add_argument(
-        "--backend",
-        choices=("fenicsx-python", "midi"),
-        default="fenicsx-python",
-        help="Audio backend for the render command.",
+        "--sample-rate", type=int, default=44100, help="WAV sample rate."
     )
-    render_parser.add_argument(
-        "--soundfont",
-        default="/usr/share/sounds/sf2/FluidR3_GM.sf2",
-        help="Path to SoundFont file for FluidSynth (used only with --backend midi).",
-    )
-    render_parser.add_argument("--sample-rate", type=int, default=44100, help="WAV sample rate.")
     render_parser.add_argument("--mp3-quality", type=int, default=2, help="LAME VBR quality (lower is higher quality).")
     render_parser.add_argument(
         "--fenicsx-python",
@@ -441,7 +381,6 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = Path(args.out_dir)
         audio_options = AudioRenderOptions(
             sample_rate=args.sample_rate,
-            soundfont_path=args.soundfont,
             mp3_quality=args.mp3_quality,
         )
         for input_path in _resolve_inputs(args.inputs, suffix=".fir"):
@@ -467,28 +406,18 @@ def main(argv: list[str] | None = None) -> int:
                 embed_speakers=args.embed_speakers,
                 speaker_ref_path=speaker_ref_path,
             )
-            if args.backend == "midi":
-                _render_one_midi(
-                    score,
-                    clusters,
-                    metadata,
-                    input_path.stem,
-                    out_dir,
-                    audio_options,
-                )
-            else:
-                _render_one_fenicsx(
-                    score,
-                    control,
-                    clusters,
-                    metadata,
-                    input_path.stem,
-                    out_dir,
-                    audio_options,
-                    fenicsx_python=args.fenicsx_python,
-                    fenicsx_sim_config=args.fenicsx_sim_config,
-                    progress_callback=progress,
-                )
+            _render_one_fenicsx(
+                score,
+                control,
+                clusters,
+                metadata,
+                input_path.stem,
+                out_dir,
+                audio_options,
+                fenicsx_python=args.fenicsx_python,
+                fenicsx_sim_config=args.fenicsx_sim_config,
+                progress_callback=progress,
+            )
             progress.finish()
         return 0
 
